@@ -132,11 +132,11 @@ void DlgRegularImport::on_pushButtonClose_clicked()
 void DlgRegularImport::on_pushButtonImport_clicked()
 {
     const auto items = ui->listWidgetRegulars->selectedItems();
-    if (items.isEmpty())
+    if (items.isEmpty() && (!m_export.singers.isEmpty() || m_export.venues.isEmpty()))
         return;
 
     QMap<QString, QString> mappings;
-    if (!m_export.legacy && !readMappings(mappings))
+    if (!items.isEmpty() && !m_export.legacy && !readMappings(mappings))
         return;
 
     QHash<QString, int> existingIds;
@@ -164,6 +164,8 @@ void DlgRegularImport::on_pushButtonImport_clicked()
             prompt.setEscapeButton(skip);
             prompt.setWindowTitle(tr("Naming conflict"));
             prompt.setText(tr("A singer named %1 already exists. How would you like to proceed?").arg(singer.name));
+            if (!m_export.venues.isEmpty())
+                prompt.setInformativeText(tr("Merge keeps existing songs. Replace replaces the song history. Both keep existing venue assignments and add any from the export."));
             prompt.exec();
             if (prompt.clickedButton() != merge && prompt.clickedButton() != replace)
                 continue;
@@ -171,7 +173,7 @@ void DlgRegularImport::on_pushButtonImport_clicked()
         }
         selected.append(std::move(singer));
     }
-    if (selected.isEmpty())
+    if (selected.isEmpty() && m_export.venues.isEmpty())
         return;
 
     setBusy(true);
@@ -182,7 +184,7 @@ void DlgRegularImport::on_pushButtonImport_clicked()
         if (!result.error.isEmpty()) {
             QMessageBox::critical(this, tr("Import failed"), result.error);
         } else {
-            if (result.imported > 0)
+            if (result.imported > 0 || result.venuesImported > 0)
                 emit historyImported();
             ui->listWidgetRegulars->clearSelection();
             if (!result.warnings.isEmpty()) {
@@ -194,7 +196,9 @@ void DlgRegularImport::on_pushButtonImport_clicked()
                 message.setDetailedText(result.warnings.join('\n'));
                 message.exec();
             } else {
-                QMessageBox::information(this, tr("Import complete"), tr("Regular singer import complete."));
+                QMessageBox::information(this, tr("Import complete"), result.venuesImported > 0
+                    ? tr("%1 singers and %2 venues imported.").arg(result.imported).arg(result.venuesImported)
+                    : tr("Regular singer import complete."));
             }
         }
         setBusy(false);
@@ -202,13 +206,13 @@ void DlgRegularImport::on_pushButtonImport_clicked()
 
     const auto database = QSqlDatabase::database();
     watcher->setFuture(QtConcurrent::run([source = database.connectionName(), selected = std::move(selected),
-                                         mappings = std::move(mappings), legacy = m_export.legacy]() mutable {
+                                         mappings = std::move(mappings), legacy = m_export.legacy, venues = m_export.venues]() mutable {
         const QString name = QUuid::createUuid().toString();
         const auto removeConnection = qScopeGuard([&name] { QSqlDatabase::removeDatabase(name); });
         auto workerDatabase = QSqlDatabase::cloneDatabase(source, name);
         if (!workerDatabase.open())
             return RegularsImport::Result{workerDatabase.lastError().text(), {}, 0};
-        return RegularsImport::importSingers(workerDatabase, std::move(selected), mappings, legacy);
+        return RegularsImport::importSingers(workerDatabase, std::move(selected), mappings, legacy, venues);
     }));
 }
 
@@ -257,7 +261,7 @@ void DlgRegularImport::setBusy(bool busy)
     ui->pushButtonSelectFile->setEnabled(!busy);
     ui->pushButtonClose->setEnabled(!busy);
     ui->pushButtonImport->setEnabled(!busy && !m_export.singers.isEmpty());
-    ui->pushButtonImportAll->setEnabled(!busy && !m_export.singers.isEmpty());
+    ui->pushButtonImportAll->setEnabled(!busy && (!m_export.singers.isEmpty() || !m_export.venues.isEmpty()));
     setCursor(busy ? Qt::WaitCursor : Qt::ArrowCursor);
 }
 

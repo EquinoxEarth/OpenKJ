@@ -39,7 +39,8 @@ private:
     TableModelKaraokeSongs &m_karaokeSongsModel;
     TableModelHistorySingers m_historySingersModel;
     TableModelHistorySongs m_historySongsModel{m_karaokeSongsModel};
-    bool exportSingers(const std::vector<int> &historySingerIds, const QString &savePath);
+    void chooseExportFile(const std::vector<int> &singerIds, bool exportAll);
+    bool exportSingers(const std::vector<int> &singerIds, const QString &savePath, bool includeVenues, bool exportAll);
 
 public:
     explicit DlgRegularExport(TableModelKaraokeSongs &karaokeSongsModel, QWidget *parent = 0);

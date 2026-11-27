@@ -23,7 +23,6 @@ private:
     bool m_venuesLoaded = false;
     int m_selectedSingerBeforeReload = -1;
     [[nodiscard]] okj::HistorySinger selectedSinger() const;
-    void refreshVenueFilter();
     void updateVenueAssignmentButton();
     void editSingerVenues(const okj::HistorySinger &singer);
     void restoreFocusAfterVenueDialog(QWidget *control);
@@ -48,6 +47,7 @@ private slots:
     void on_tableViewRegulars_doubleClicked(const QModelIndex &index);
 
 public slots:
+    void refreshVenueFilter();
     void regularsChanged();
     void toggleVisibility();
 

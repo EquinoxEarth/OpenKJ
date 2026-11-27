@@ -24,6 +24,7 @@ struct Singer {
     QList<Song> songs;
     int existingId = -1;
     bool replace = false;
+    QStringList venues;
 };
 
 struct Export {
@@ -31,17 +32,19 @@ struct Export {
     QMap<QString, QString> roots;
     bool legacy = false;
     QString error;
+    QStringList venues;
 };
 
 struct Result {
     QString error;
     QStringList warnings;
     int imported = 0;
+    qsizetype venuesImported = 0;
 };
 
 Export readExport(const QString &filename);
 Result importSingers(QSqlDatabase &database, QList<Singer> singers,
-                     const QMap<QString, QString> &mappings, bool legacy);
+                     const QMap<QString, QString> &mappings, bool legacy, const QStringList &venues = {});
 }
 
 #endif

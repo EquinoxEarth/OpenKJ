@@ -34,6 +34,19 @@ class RegularsImportTest : public QObject
         return paths;
     }
 
+    QStringList values(const QString &sql)
+    {
+        QSqlQuery query(m_db);
+        if (!query.exec(sql)) {
+            QTest::qFail(qPrintable(query.lastError().text()), __FILE__, __LINE__);
+            return {};
+        }
+        QStringList result;
+        while (query.next())
+            result.append(query.value(0).toString());
+        return result;
+    }
+
     QString createFile(const QString &name, const QByteArray &contents = {})
     {
         QFile file(m_directory.filePath(name));
@@ -101,6 +114,81 @@ private slots:
         QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
         QCOMPARE(result.imported, 2);
         QCOMPARE(history(), (QStringList{"/other.zip", "/first.zip", "/reject.zip"}));
+    }
+
+    void venueBackupReusesNamesAndKeepsLocalAssignments()
+    {
+        exec("INSERT INTO historySingers (id, name) VALUES (8, 'Ada')");
+        exec("INSERT INTO regularVenues (id, name) VALUES (100, 'NORTH'), (101, 'Local Only')");
+        exec("INSERT INTO regularVenueSingers VALUES (101, 8)");
+        const auto imported = RegularsImport::readExport(createFile("venues.json", R"({
+            "formatVersion":2, "roots":{}, "venues":["North","South","Empty Hall"],
+            "singers":[
+                {"name":"Ada","songs":[],"venues":["north","South"]},
+                {"name":"Riley","songs":[],"venues":["North"]}
+            ]
+        })"));
+        QVERIFY2(imported.error.isEmpty(), qPrintable(imported.error));
+        QCOMPARE(imported.venues, (QStringList{"North", "South", "Empty Hall"}));
+        auto singers = imported.singers;
+        singers[0].existingId = 8;
+        singers[0].replace = true;
+        const auto result = RegularsImport::importSingers(m_db, singers, {}, false, imported.venues);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.imported, 2);
+        QCOMPARE(result.venuesImported, 3);
+        QCOMPARE(values("SELECT name FROM regularVenues WHERE id=100"), QStringList{"NORTH"});
+        QCOMPARE(values("SELECT name FROM regularVenues ORDER BY name"),
+                 (QStringList{"Empty Hall", "Local Only", "NORTH", "South"}));
+        const auto adaVenues = "SELECT venue.name FROM regularVenueSingers link JOIN regularVenues venue "
+                               "ON venue.id=link.venueId WHERE singerId=8 ORDER BY venue.name";
+        QCOMPARE(values(adaVenues), (QStringList{"Local Only", "NORTH", "South"}));
+        QCOMPARE(values("SELECT venue.name FROM regularVenueSingers link JOIN regularVenues venue "
+                        "ON venue.id=link.venueId JOIN historySingers singer ON singer.id=link.singerId "
+                        "WHERE singer.name='Riley'"), QStringList{"NORTH"});
+
+        singers = {singers.first()};
+        QVERIFY(RegularsImport::importSingers(m_db, singers, {}, false, imported.venues).error.isEmpty());
+        // Old history-only files still load and cannot erase venue assignments.
+        const auto older = RegularsImport::readExport(createFile("no-venues.json",
+            R"({"formatVersion":2,"roots":{},"singers":[{"name":"Ada","songs":[]}]})"));
+        QVERIFY(older.error.isEmpty());
+        QVERIFY(older.venues.isEmpty());
+        auto olderSingers = older.singers;
+        olderSingers[0].existingId = 8;
+        olderSingers[0].replace = true;
+        QVERIFY(RegularsImport::importSingers(m_db, olderSingers, {}, false).error.isEmpty());
+        QCOMPARE(values(adaVenues), (QStringList{"Local Only", "NORTH", "South"}));
+    }
+
+    void invalidVenueReferenceIsRejected()
+    {
+        const auto invalid = RegularsImport::readExport(createFile("invalid-venue.json", R"({
+            "formatVersion":2, "roots":{}, "venues":["North"],
+            "singers":[{"name":"Ada","songs":[],"venues":["Missing"]}]
+        })"));
+        QVERIFY(invalid.error.contains("unknown venue"));
+    }
+
+    void venueOnlyBackupAndFailedAssignment()
+    {
+        const auto imported = RegularsImport::readExport(createFile("venues-only.json",
+            R"({"formatVersion":2,"roots":{},"venues":["Empty Hall"],"singers":[]})"));
+        QVERIFY2(imported.error.isEmpty(), qPrintable(imported.error));
+        const auto venueOnlyResult = RegularsImport::importSingers(m_db, {}, {}, false, imported.venues);
+        QVERIFY2(venueOnlyResult.error.isEmpty(), qPrintable(venueOnlyResult.error));
+        QCOMPARE(venueOnlyResult.imported, 0);
+        QCOMPARE(venueOnlyResult.venuesImported, 1);
+
+        exec("CREATE TRIGGER reject_assignment BEFORE INSERT ON regularVenueSingers "
+             "BEGIN SELECT RAISE(ABORT, 'injected venue assignment failure'); END");
+        RegularsImport::Singer singer;
+        singer.name = "Ada";
+        singer.venues = {"North"};
+        const auto failure = RegularsImport::importSingers(m_db, {singer}, {}, false, {"North"});
+        QVERIFY(failure.error.contains("injected venue assignment failure"));
+        QVERIFY(values("SELECT name FROM historySingers").isEmpty());
+        QCOMPARE(values("SELECT name FROM regularVenues"), QStringList{"Empty Hall"});
     }
 
     void legacyQuotedTitlesAndUnresolvedMatches()

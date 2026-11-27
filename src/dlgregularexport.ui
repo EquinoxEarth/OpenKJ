@@ -47,6 +47,13 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="checkBoxIncludeVenues">
+     <property name="text">
+      <string>Include venues and assignments</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <layout class="QHBoxLayout" name="horizontalLayout">
      <item>
       <widget class="QPushButton" name="pushButtonExportAll">

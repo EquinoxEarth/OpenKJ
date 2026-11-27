@@ -21,12 +21,12 @@
 #include "dlgregularexport.h"
 #include "ui_dlgregularexport.h"
 #include <QFileDialog>
-#include <QFile>
+#include <QHash>
 #include <QStandardPaths>
 #include <QMessageBox>
-#include <QXmlStreamWriter>
+#include <QSqlError>
 #include <QSqlQuery>
-#include <QApplication>
+#include <QSet>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonDocument>
@@ -60,67 +60,41 @@ void DlgRegularExport::on_pushButtonClose_clicked()
 
 void DlgRegularExport::on_pushButtonExport_clicked()
 {
-    auto rowIndexes = ui->tableViewRegulars->selectionModel()->selectedRows();
-    if (rowIndexes.size() == 0)
-        return;
-    std::vector<int> historySingerIds;
-    std::for_each(rowIndexes.begin(), rowIndexes.end(), [&historySingerIds] (QModelIndex index) {
-        historySingerIds.emplace_back(index.data().toInt());
-    });
-    QString defaultFilePath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QDir::separator() + "KhRegularSingersExport.json";
-#ifdef Q_OS_LINUX
-    QString saveFilePath = QFileDialog::getSaveFileName(this,tr("Select file to save regulars to"), defaultFilePath, "JSON files (*.json)", nullptr, QFileDialog::DontUseNativeDialog);
-#else
-    QString saveFilePath = QFileDialog::getSaveFileName(this,tr("Select file to save regulars to"), defaultFilePath, "JSON files (*.json)", nullptr);
-
-#endif
-    if (saveFilePath != "")
-    {
-        QMessageBox *msgBox = new QMessageBox(this);
-        msgBox->setStandardButtons(QFlags<QMessageBox::StandardButton>());
-        msgBox->setText(tr("Exporting regular singers, please wait..."));
-        msgBox->show();
-        const bool saved = exportSingers(historySingerIds, saveFilePath);
-        msgBox->close();
-        delete msgBox;
-        if (!saved) return;
-        QMessageBox::information(this, tr("Export complete"), tr("Regular singer export complete."));
-        ui->tableViewRegulars->clearSelection();
-    }
+    std::vector<int> singerIds;
+    for (const auto &index : ui->tableViewRegulars->selectionModel()->selectedRows())
+        singerIds.push_back(index.data().toInt());
+    if (!singerIds.empty())
+        chooseExportFile(singerIds, false);
 }
 
 void DlgRegularExport::on_pushButtonExportAll_clicked()
 {
     std::vector<int> singerIds;
-    auto singers = m_historySingersModel.singers();
-    std::for_each(singers.begin(), singers.end(), [&singerIds] (okj::HistorySinger singer) {
-        singerIds.emplace_back(singer.historySingerId);
-    });
-    if (singerIds.size() > 0)
-    {
-        QString defaultFilePath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QDir::separator() + "KhRegularSingersExport.json";
+    for (const auto &singer : m_historySingersModel.singers())
+        singerIds.push_back(singer.historySingerId);
+    if (!singerIds.empty() || ui->checkBoxIncludeVenues->isChecked())
+        chooseExportFile(singerIds, true);
+}
+
+void DlgRegularExport::chooseExportFile(const std::vector<int> &singerIds, bool exportAll)
+{
+    const bool includeVenues = ui->checkBoxIncludeVenues->isChecked();
+    const auto defaultPath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+        + "/KhRegularSingersExport.json";
+    QFileDialog::Options options;
 #ifdef Q_OS_LINUX
-        QString saveFilePath = QFileDialog::getSaveFileName(this,tr("Select file to save regulars to"), defaultFilePath, "JSON Files (*.json)", nullptr, QFileDialog::DontUseNativeDialog);
-#else
-        QString saveFilePath = QFileDialog::getSaveFileName(this,tr("Select file to save regulars to"), defaultFilePath, "JSON Files (*.json)", nullptr);
+    options |= QFileDialog::DontUseNativeDialog;
 #endif
-        if (saveFilePath != "")
-        {
-            QMessageBox *msgBox = new QMessageBox(this);
-            msgBox->setStandardButtons(QFlags<QMessageBox::StandardButton>());
-            msgBox->setText(tr("Exporting regular singers, please wait..."));
-            msgBox->show();
-            const bool saved = exportSingers(singerIds, saveFilePath);
-            msgBox->close();
-            delete msgBox;
-            if (!saved) return;
-            QMessageBox::information(this, tr("Export complete"), tr("Regular singer export complete."));
-            ui->tableViewRegulars->clearSelection();
-        }
+    const auto path = QFileDialog::getSaveFileName(this, tr("Select file to save regulars to"), defaultPath,
+                                                  tr("JSON files (*.json)"), nullptr, options);
+    if (!path.isEmpty() && exportSingers(singerIds, path, includeVenues, exportAll)) {
+        QMessageBox::information(this, tr("Export complete"), tr("Regular singer export complete."));
+        ui->tableViewRegulars->clearSelection();
     }
 }
 
-bool DlgRegularExport::exportSingers(const std::vector<int> &historySingerIds, const QString &savePath)
+bool DlgRegularExport::exportSingers(const std::vector<int> &historySingerIds, const QString &savePath,
+                                     bool includeVenues, bool exportAll)
 {
     QSaveFile outfile(savePath);
     QMap<QString, QString> roots;
@@ -135,11 +109,43 @@ bool DlgRegularExport::exportSingers(const std::vector<int> &historySingerIds, c
     QJsonObject rootObject;
     for (auto it = roots.begin(); it != roots.end(); ++it)
         rootObject.insert(it.key(), it.value());
+    QHash<int, QJsonArray> singerVenues;
+    QJsonArray venueNames;
+    if (includeVenues) {
+        const QSet<int> selected(historySingerIds.begin(), historySingerIds.end());
+        QSet<int> exportedVenueIds;
+        QSqlQuery memberships;
+        if (memberships.exec("SELECT link.singerId, venue.id, venue.name FROM regularVenueSingers link "
+                             "JOIN regularVenues venue ON venue.id = link.venueId ORDER BY venue.name, venue.id")) {
+            while (memberships.next()) {
+                if (const int singerId = memberships.value(0).toInt(); selected.contains(singerId)) {
+                    exportedVenueIds.insert(memberships.value(1).toInt());
+                    singerVenues[singerId].append(memberships.value(2).toString());
+                }
+            }
+        }
+        if (memberships.lastError().isValid()) {
+            QMessageBox::warning(this, tr("Export failed"), memberships.lastError().text());
+            return false;
+        }
+        QString error;
+        const auto venues = m_historySingersModel.venues(&error);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, tr("Export failed"), error);
+            return false;
+        }
+        for (const auto &venue : venues) {
+            if (exportAll || exportedVenueIds.contains(venue.id))
+                venueNames.append(venue.name);
+        }
+    }
     QJsonArray jArr;
     std::for_each(historySingerIds.begin(), historySingerIds.end(), [&] (auto singerId) {
          QJsonObject jSinger;
          auto singer = m_historySingersModel.getSinger(singerId);
          jSinger.insert("name", singer.name);
+         if (includeVenues)
+             jSinger.insert("venues", singerVenues.value(singerId));
          auto songs = m_historySongsModel.getSingerSongs(singer.historySingerId);
          QJsonArray jSongs;
          std::for_each(songs.begin(), songs.end(), [&jSongs, &roots] (okj::HistorySong song) {
@@ -156,7 +162,10 @@ bool DlgRegularExport::exportSingers(const std::vector<int> &historySingerIds, c
          jSinger.insert("songs", jSongs);
          jArr.append(jSinger);
     });
-    const QJsonDocument jDoc(QJsonObject{{"formatVersion", 2}, {"roots", rootObject}, {"singers", jArr}});
+    QJsonObject backup{{"formatVersion", 2}, {"roots", rootObject}, {"singers", jArr}};
+    if (includeVenues)
+        backup.insert("venues", venueNames);
+    const QJsonDocument jDoc(backup);
     const QByteArray contents = jDoc.toJson(QJsonDocument::Indented);
     if (!outfile.open(QFile::WriteOnly) || outfile.write(contents) != contents.size() || !outfile.commit()) {
         QMessageBox::warning(this, tr("Export failed"), outfile.errorString());

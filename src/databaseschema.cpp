@@ -131,7 +131,9 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
         return query.lastError().text();
 
     if (!query.exec("CREATE INDEX IF NOT EXISTS idx_queue_singer_played_position "
-                    "ON queueSongs(singer, played, position)"))
+                    "ON queueSongs(singer, played, position)") ||
+        !query.exec("CREATE INDEX IF NOT EXISTS idx_bmplsongs_playlist_position "
+                    "ON bmplsongs(playlist, position)"))
         return query.lastError().text();
 
     if (version < 109 && !addColumn("rotationSingers", "paused", "INTEGER NOT NULL DEFAULT 0"))

@@ -1,9 +1,14 @@
-// Uses an isolated in-memory database; no host library or media is opened.
+// Uses an isolated temporary database; no host library or media is opened.
 #include "models/tablemodelbreaksongs.h"
 #include "models/tablemodelplaylistsongs.h"
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QDataStream>
+#include <QMimeData>
+#include <QPersistentModelIndex>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -20,11 +25,39 @@ void exec(const QString &sql)
     if (!query.exec(sql))
         throw std::runtime_error(query.lastError().text().toStdString());
 }
+QList<int> visibleEntries(const TableModelPlaylistSongs &playlist)
+{
+    QList<int> ids;
+    for (int row = 0; row < playlist.rowCount(); ++row)
+        ids.append(playlist.getPlSongIdAtPos(row));
+    return ids;
+}
+
+QList<QPair<int, qint64>> storedEntries()
+{
+    QSqlQuery query;
+    if (!query.exec("SELECT plsongid, position FROM bmplsongs WHERE playlist=42 ORDER BY position, plsongid"))
+        throw std::runtime_error(query.lastError().text().toStdString());
+    QList<QPair<int, qint64>> rows;
+    while (query.next())
+        rows.append({query.value(0).toInt(), query.value(1).toLongLong()});
+    return rows;
+}
+
+void encodeLibraryDrop(QMimeData &data, const QList<int> &songs)
+{
+    QByteArray encoded;
+    QDataStream stream(&encoded, QIODevice::WriteOnly);
+    stream << songs;
+    data.setData("application/vnd.bmsongid.list", encoded);
+}
+
 const QString externalPath = QStringLiteral("/Disconnected/Music/Björk – 夜.mp3");
 }
 
 class BreakSongLookupsTest : public QObject {
     Q_OBJECT
+    QTemporaryDir temp;
     QSqlDatabase database;
 private slots:
     void initTestCase()
@@ -32,12 +65,16 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
         spdlog::null_logger_mt("logger");
         database = QSqlDatabase::addDatabase("QSQLITE");
-        database.setDatabaseName(":memory:");
+        QVERIFY(temp.isValid());
+        database.setDatabaseName(temp.filePath("break-music.sqlite"));
         QVERIFY(database.open());
         exec("CREATE TABLE bmsongs (songid INTEGER PRIMARY KEY, artist TEXT, title TEXT, "
              "path TEXT NOT NULL UNIQUE, filename TEXT, duration INT, searchstring TEXT)");
-        exec("CREATE TABLE bmplsongs (plsongid INTEGER PRIMARY KEY, playlist INT, position INT, "
+        exec("CREATE TABLE bmplaylists (playlistid INTEGER PRIMARY KEY, title TEXT)");
+        exec("INSERT INTO bmplaylists VALUES (42, 'Playlist'), (43, 'Another playlist')");
+        exec("CREATE TABLE bmplsongs (plsongid INTEGER PRIMARY KEY AUTOINCREMENT, playlist INT, position INT, "
              "artist INT, title INT, filename INT, duration INT, path INT)");
+        exec("CREATE INDEX idx_bmplsongs_playlist_position ON bmplsongs(playlist, position)");
     }
 
     void init()
@@ -117,9 +154,8 @@ private slots:
         for (const auto &path : paths) {
             const int id = library.getSongId(path);
             QVERIFY(id >= 0);
-            playlist.addSong(id);
+            QVERIFY(playlist.addSong(id));
         }
-        playlist.savePlaylistChanges();
         playlist.setCurrentPlaylist(42);
         QCOMPARE(playlist.rowCount(), paths.size());
         for (int position = 0; position < paths.size(); ++position) {
@@ -133,6 +169,140 @@ private slots:
             QCOMPARE(song.title, library.getSong(expected[position]).title);
             QCOMPARE(song.duration, library.getSong(expected[position]).duration);
         }
+    }
+
+    void batchEditsKeepOrderAndPlaybackByEntryId()
+    {
+        // An older playlist can contain gaps, duplicate positions and unavailable entries.
+        exec("INSERT INTO bmplsongs (plsongid, playlist, position, artist) VALUES "
+             "(1,42,0,101),(2,42,8,202),(3,42,8,101),(4,42,20,303),(5,43,0,303),(7,42,30,999)");
+        TableModelBreakSongs library;
+        library.loadDatabase();
+        TableModelPlaylistSongs playlist(library);
+        playlist.setCurrentPlaylist(42);
+        playlist.setCurrentPosition(2);
+        QCOMPARE(playlist.getCurrentSong()->get().id, 3);
+        QPersistentModelIndex current = playlist.index(2, TableModelPlaylistSongs::COL_TITLE);
+
+        QMimeData copy;
+        encodeLibraryDrop(copy, {202, 101, 202});
+        QVERIFY(playlist.dropMimeData(&copy, Qt::CopyAction, 2, 0, {}));
+        QCOMPARE(visibleEntries(playlist).size(), 7);
+        const auto inserted = visibleEntries(playlist).mid(2, 3);
+        QCOMPARE(playlist.getPlSongByPosition(2)->get().breakSongId, 202);
+        QCOMPARE(playlist.getPlSongByPosition(3)->get().breakSongId, 101);
+        QCOMPARE(playlist.getPlSongByPosition(4)->get().breakSongId, 202);
+        QCOMPARE(current.row(), 5);
+        QCOMPARE(playlist.getNextPlSong()->get().id, 4);
+
+        const std::unique_ptr<QMimeData> move(playlist.mimeData({playlist.index(5, TableModelPlaylistSongs::COL_ARTIST),
+                                                               playlist.index(1, TableModelPlaylistSongs::COL_TITLE),
+                                                               playlist.index(5, TableModelPlaylistSongs::COL_TITLE)}));
+        QVERIFY(playlist.dropMimeData(move.get(), Qt::MoveAction, 0, 0, {}));
+        QCOMPARE(visibleEntries(playlist), QList<int>({2, 3, 1, inserted[0], inserted[1], inserted[2], 4}));
+        QCOMPARE(current.row(), 1);
+        QCOMPARE(current.data(Qt::UserRole).toInt(), 3);
+        QCOMPARE(playlist.getNextPlSong()->get().id, 1);
+
+        QVERIFY(playlist.removeSongs({0, 2, 4}));
+        QCOMPARE(visibleEntries(playlist), QList<int>({3, inserted[0], inserted[2], 4}));
+        QCOMPARE(playlist.getNextPlSong()->get().id, inserted[0]);
+        playlist.randomizePlaylist();
+        QCOMPARE(playlist.getCurrentSong()->get().id, 3);
+        const auto shuffled = visibleEntries(playlist);
+        auto shuffledIds = shuffled;
+        std::sort(shuffledIds.begin(), shuffledIds.end());
+        QCOMPARE(shuffledIds, QList<int>({3, 4, inserted[0], inserted[2]}));
+        playlist.setCurrentPlaylist(43);
+        QVERIFY(!playlist.getCurrentSong());
+        QCOMPARE(playlist.getNextPlSong()->get().id, 5);
+        playlist.setCurrentPlaylist(42);
+        QCOMPARE(visibleEntries(playlist), shuffled);
+        QCOMPARE(playlist.getCurrentSong()->get().id, 3);
+        QVERIFY(storedEntries().contains({7, 33}));
+    }
+
+    void failuresRollBackPartialEdits()
+    {
+        exec("INSERT INTO bmplsongs (plsongid, playlist, position, artist) VALUES (1,42,0,101),(2,42,1,202),(3,42,2,303)");
+        TableModelBreakSongs library;
+        library.loadDatabase();
+        TableModelPlaylistSongs playlist(library);
+        playlist.setCurrentPlaylist(42);
+        playlist.setCurrentPosition(1);
+        QSignalSpy edited(&playlist, &TableModelPlaylistSongs::playlistEdited);
+        QSignalSpy failed(&playlist, &TableModelPlaylistSongs::playlistSaveFailed);
+        const auto original = storedEntries();
+
+        exec("CREATE TRIGGER fail_insert BEFORE INSERT ON bmplsongs WHEN NEW.artist=202 "
+             "BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END");
+        QMimeData drop;
+        encodeLibraryDrop(drop, {101, 202, 303});
+        QVERIFY(!playlist.dropMimeData(&drop, Qt::CopyAction, 1, 0, {}));
+        QCOMPARE(storedEntries(), original);
+        QCOMPARE(visibleEntries(playlist), QList<int>({1, 2, 3}));
+        exec("DROP TRIGGER fail_insert");
+
+        exec("CREATE TRIGGER fail_reorder BEFORE UPDATE ON bmplsongs WHEN OLD.plsongid=1 "
+             "BEGIN SELECT RAISE(ABORT, 'injected reorder failure'); END");
+        QVERIFY(!playlist.moveSongs({0}, 3));
+        QCOMPARE(storedEntries(), original);
+        QCOMPARE(visibleEntries(playlist), QList<int>({1, 2, 3}));
+        exec("DROP TRIGGER fail_reorder");
+
+        exec("CREATE TRIGGER fail_delete BEFORE DELETE ON bmplsongs "
+             "WHEN (SELECT count(*) FROM bmplsongs WHERE playlist=42) < 3 "
+             "BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END");
+        QVERIFY(!playlist.removeSongs({0, 2}));
+        QCOMPARE(storedEntries(), original);
+        QCOMPARE(visibleEntries(playlist), QList<int>({1, 2, 3}));
+        exec("DROP TRIGGER fail_delete");
+
+        QCOMPARE(playlist.getCurrentSong()->get().id, 2);
+        QCOMPARE(edited.size(), 0);
+        QCOMPARE(failed.size(), 3);
+        QVERIFY(failed.at(0).at(0).toString().contains("injected insert failure"));
+        QVERIFY(failed.at(1).at(0).toString().contains("injected reorder failure"));
+        QVERIFY(failed.at(2).at(0).toString().contains("injected delete failure"));
+        QVERIFY(playlist.dropMimeData(&drop, Qt::CopyAction, 1, 0, {}));
+        QCOMPARE(playlist.rowCount(), 6);
+        QCOMPARE(edited.size(), 1);
+    }
+
+    void largePlaylistDrop()
+    {
+        constexpr int originalSize = 50000;
+        constexpr int dropSize = 1000;
+        exec(QString("WITH RECURSIVE n(pos) AS (VALUES(0) UNION ALL SELECT pos+1 FROM n WHERE pos<%1) "
+                     "INSERT INTO bmplsongs (playlist, position, artist) SELECT 42, pos, 101 FROM n").arg(originalSize - 1));
+        TableModelBreakSongs library;
+        library.loadDatabase();
+        TableModelPlaylistSongs playlist(library);
+        playlist.setCurrentPlaylist(42);
+        const int before = originalSize / 2;
+        const int anchor = playlist.getPlSongIdAtPos(before);
+
+        // A foreground append must never rewrite existing entries.
+        exec("CREATE TRIGGER forbid_update BEFORE UPDATE ON bmplsongs BEGIN SELECT RAISE(ABORT, 'unexpected update'); END");
+        exec("CREATE TRIGGER forbid_delete BEFORE DELETE ON bmplsongs BEGIN SELECT RAISE(ABORT, 'unexpected delete'); END");
+        QVERIFY(playlist.addSong(303));
+        exec("DROP TRIGGER forbid_update");
+
+        // A dropped batch can shift positions but must not delete any rows or update the prefix.
+        exec(QString("CREATE TRIGGER protect_prefix BEFORE UPDATE ON bmplsongs WHEN OLD.position<%1 "
+                     "BEGIN SELECT RAISE(ABORT, 'unexpected prefix update'); END").arg(before));
+        QMimeData drop;
+        encodeLibraryDrop(drop, QList<int>(dropSize, 202));
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(playlist.dropMimeData(&drop, Qt::CopyAction, before, 0, {}));
+        qInfo() << "Dropped" << dropSize << "tracks midway into a" << originalSize
+                << "track playlist in" << timer.nsecsElapsed() / 1e6 << "ms";
+        QCOMPARE(playlist.rowCount(), originalSize + 1 + dropSize);
+        QCOMPARE(playlist.getPlSongByPosition(before)->get().breakSongId, 202);
+        QCOMPARE(playlist.getPlSongIdAtPos(before + dropSize), anchor);
+        exec("DROP TRIGGER protect_prefix");
+        exec("DROP TRIGGER forbid_delete");
     }
 
     void largeLibraryLookupComparison()

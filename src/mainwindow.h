@@ -313,7 +313,8 @@ private slots:
     void appFontChanged(const QFont &font);
     void tabWidgetCurrentChanged(const int &index);
     void bmDatabaseAboutToUpdate();
-    void bmSongMoved(const int &oldPos, const int &newPos);
+    void removeBreakPlaylistRows(const QModelIndexList &indexes);
+    void moveSelectedBreakPlaylistRows(int beforeRow);
     void sliderBmPositionPressed();
     void sliderBmPositionReleased();
     void sfxButtonPressed();

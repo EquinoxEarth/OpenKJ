@@ -14,7 +14,7 @@
 struct PlaylistSong {
     int id{0};
     int breakSongId{0};
-    int position{0};
+    qint64 position{0};
     QString artist;
     QString title;
     QString filename;
@@ -62,14 +62,11 @@ public:
     [[nodiscard]] bool isCurrentlyPlayingSong(int plSongId) const;
     void setCurrentPlaylist(int playlistId);
     void setCurrentPosition(int currentPos);
-    [[nodiscard]] int currentPosition() const { return m_currentPosition; }
-    void savePlaylistChanges();
-    void moveSong(int oldPosition, int newPosition);
-    void addSong(int songId);
-    void insertSong(int songId, int position);
-    void deleteSong(int position);
+    bool addSong(int songId);
+    bool removeSongs(const QList<int> &rows);
+    bool moveSongs(const QList<int> &rows, int beforeRow);
     [[nodiscard]] int currentPlaylist() const;
-    int randomizePlaylist();
+    void randomizePlaylist();
     [[nodiscard]] int getPlSongIdAtPos(int position) const;
     [[nodiscard]] std::optional<std::reference_wrapper<PlaylistSong>> getPlSong(int plSongId);
     [[nodiscard]] std::optional<std::reference_wrapper<PlaylistSong>> getPlSongByPosition(int position);
@@ -85,13 +82,16 @@ private:
     TableModelBreakSongs &m_breakSongsModel;
     int m_curPlaylistId{0};
     int m_playingPlaylist{0};
-    int m_currentPosition{-1};
     int m_playingPlSongId{-1};
     Settings m_settings;
 
+    bool insertSongs(const QList<int> &songIds, int row);
+    bool saveOrder(const std::vector<int> &order);
+    void reportSaveError(const QString &error);
+
 signals:
-    void bmSongMoved(int oldPos, int newPos);
-    void bmPlSongsMoved(int startRow, int startCol, int endRow, int endCol);
+    void playlistEdited();
+    void playlistSaveFailed(const QString &error);
     void playingPlSongIdChanged(int plSongId);
 
 };

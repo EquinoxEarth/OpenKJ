@@ -394,45 +394,10 @@ void MainWindow::setupShortcuts() {
     });
 
     m_scutDeletePlSong.setParent(ui->tableViewBmPlaylist);
-    m_scutDeleteSong.setKey(QKeySequence::Delete);
-    m_scutDeleteSong.setContext(Qt::WidgetShortcut);
-    connect(&m_scutDeletePlSong, &QShortcut::activated, [&]() {
-        auto rows = ui->tableViewBmPlaylist->selectionModel()->selectedRows(0);
-        std::vector<int> positions;
-        bool curPlayingSelected{false};
-        std::for_each(rows.begin(), rows.end(), [&](auto index) {
-            positions.emplace_back(index.row());
-            if (m_tableModelPlaylistSongs.isCurrentlyPlayingSong(index.data(Qt::UserRole).toInt()))
-                curPlayingSelected = true;
-        });
-        auto state = m_mediaBackendBm.state();
-        if (curPlayingSelected && (state == MediaBackend::PlayingState || state == MediaBackend::PausedState)) {
-            QMessageBox msgBox;
-            msgBox.setWindowTitle("Unable to remove");
-            msgBox.setText("The playlist song you are trying to remove is currently playing and can not be removed.");
-            msgBox.exec();
-            return;
-        }
-        std::sort(positions.begin(), positions.end());
-        std::reverse(positions.begin(), positions.end());
-        std::for_each(positions.begin(), positions.end(), [&](auto position) {
-            m_tableModelPlaylistSongs.deleteSong(position);
-        });
-        if (curPlayingSelected) {
-            m_tableModelPlaylistSongs.setCurrentPosition(-1);
-        }
-        m_tableModelPlaylistSongs.savePlaylistChanges();
-        if (state != MediaBackend::PlayingState && state != MediaBackend::PausedState)
-            return;
-        if (ui->checkBoxBmBreak->isChecked())
-            ui->labelBmNext->setText("None - Breaking after current song");
-        else {
-            auto nextSong = m_tableModelPlaylistSongs.getNextPlSong();
-            if (nextSong.has_value())
-                ui->labelBmNext->setText(nextSong->get().artist + " - " + nextSong->get().title);
-            else
-                ui->labelBmNext->setText("None - Breaking after current song");
-        }
+    m_scutDeletePlSong.setKey(QKeySequence::Delete);
+    m_scutDeletePlSong.setContext(Qt::WidgetShortcut);
+    connect(&m_scutDeletePlSong, &QShortcut::activated, this, [this] {
+        removeBreakPlaylistRows(ui->tableViewBmPlaylist->selectionModel()->selectedRows());
     });
 
 }
@@ -925,7 +890,15 @@ void MainWindow::setupConnections() {
     connect(&m_qModel, &TableModelQueueSongs::filesDroppedOnSinger, this, &MainWindow::filesDroppedOnQueue);
     connect(ui->tableViewRotation->selectionModel(), &QItemSelectionModel::currentChanged, this,
             &MainWindow::tableViewRotationCurrentChanged);
-    connect(&m_tableModelPlaylistSongs, &TableModelPlaylistSongs::bmSongMoved, this, &MainWindow::bmSongMoved);
+    connect(&m_tableModelPlaylistSongs, &TableModelPlaylistSongs::playlistEdited, this, [this] {
+        checkBoxBmBreakToggled(ui->checkBoxBmBreak->isChecked());
+    });
+    connect(&m_tableModelPlaylistSongs, &TableModelPlaylistSongs::playlistSaveFailed, this, [this](const QString &error) {
+        auto *notice = new QMessageBox(QMessageBox::Warning, tr("Playlist edit failed"), error, QMessageBox::Ok, this);
+        notice->setTextFormat(Qt::PlainText);
+        notice->setAttribute(Qt::WA_DeleteOnClose);
+        notice->open();
+    });
     connect(&m_songbookApi, &OKJSongbookAPI::alertRecieved, this, &MainWindow::showAlert);
     connect(&m_dlgRegularSingers.historySingersModel(), &TableModelHistorySingers::historySingersModified, [&]() {
         m_historySongsModel.refresh();
@@ -941,21 +914,6 @@ void MainWindow::setupConnections() {
     connect(ui->tableViewQueue->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::tableViewQueueSelChanged);
     connect(ui->tableViewBmPlaylist->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::tableViewPlaylistSelectionChanged);
     connect(ui->tableViewRotation->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::tableViewRotationSelChanged);
-    connect(&m_tableModelPlaylistSongs, &TableModelPlaylistSongs::bmPlSongsMoved,
-            [&](auto startRow, auto startCol, auto endRow, auto endCol) {
-        auto topLeft = ui->tableViewBmPlaylist->model()->index(startRow, startCol);
-        auto bottomRight = ui->tableViewBmPlaylist->model()->index(endRow, endCol);
-        ui->tableViewBmPlaylist->clearSelection();
-        ui->tableViewBmPlaylist->selectionModel()->select(QItemSelection(topLeft, bottomRight),
-                                                          QItemSelectionModel::Select);
-        auto nextPlSong = m_tableModelPlaylistSongs.getNextPlSong();
-        if (nextPlSong.has_value() && !ui->checkBoxBmBreak->isChecked()) {
-            ui->labelBmNext->setText(nextPlSong->get().artist + " - " + nextPlSong->get().title);
-        } else {
-            ui->labelBmNext->setText("Breaking after current song");
-        }
-
-    });
     connect(&m_tableModelPlaylistSongs, &TableModelPlaylistSongs::playingPlSongIdChanged, &m_itemDelegatePlSongs,
             &ItemDelegatePlaylistSongs::setPlayingPlSongId);
     connect(&m_qModel, &TableModelQueueSongs::qSongsMoved, [&](auto startRow, auto startCol, auto endRow, auto endCol) {
@@ -2724,7 +2682,7 @@ void MainWindow::bmMediaStateChanged(const MediaBackend::State &newState) {
             auto plSong = m_tableModelPlaylistSongs.getNextPlSong();
             if (plSong.has_value()) {
                 m_mediaBackendBm.setMedia(plSong->get().path);
-                m_tableModelPlaylistSongs.setCurrentPosition(plSong->get().position);
+                m_tableModelPlaylistSongs.setCurrentPosition(m_tableModelPlaylistSongs.getSongPositionById(plSong->get().id));
                 m_logger->info("{} Break music auto-advancing to song: {}", m_loggingPrefix,
                                plSong->get().path.toStdString());
                 m_mediaBackendBm.stop(true);
@@ -2768,35 +2726,30 @@ void MainWindow::bmMediaDurationChanged(const qint64 &duration) {
     ui->labelBmDuration->setText(QTime(0, 0, 0, 0).addMSecs((int) duration).toString("m:ss"));
 }
 
-void MainWindow::tableViewBmPlaylistClicked(const QModelIndex &index) {
-    if (index.column() == TableModelPlaylistSongs::COL_PATH) {
-        if (m_tableModelPlaylistSongs.isCurrentlyPlayingSong(index.data(Qt::UserRole).toInt())) {
-            if (m_mediaBackendBm.state() == MediaBackend::PlayingState ||
-                m_mediaBackendBm.state() == MediaBackend::PausedState) {
-                QMessageBox msgBox;
-                msgBox.setWindowTitle("Unable to remove");
-                msgBox.setText(
-                        "The playlist song you are trying to remove is currently playing and can not be removed.");
-                msgBox.exec();
-                return;
-            }
-            m_tableModelPlaylistSongs.setCurrentPosition(-1);
-            resetBmLabels();
-        }
-        m_tableModelPlaylistSongs.deleteSong(index.row());
-        m_tableModelPlaylistSongs.savePlaylistChanges();
-        if (m_tableModelPlaylistSongs.currentPosition() > index.row()) {
-            m_tableModelPlaylistSongs.setCurrentPosition(m_tableModelPlaylistSongs.currentPosition() - 1);
-        }
-        if (ui->checkBoxBmBreak->isChecked()) {
-            ui->labelBmNext->setText("None - Breaking after current song");
-            return;
-        }
-        auto nextSong = m_tableModelPlaylistSongs.getNextPlSong();
-        if (nextSong.has_value())
-            ui->labelBmNext->setText(nextSong->get().artist + " - " + nextSong->get().title);
-        else
-            ui->labelBmNext->setText("None - Breaking after current song");
+void MainWindow::tableViewBmPlaylistClicked(const QModelIndex &index)
+{
+    if (index.column() == TableModelPlaylistSongs::COL_PATH)
+        removeBreakPlaylistRows({index});
+}
+
+void MainWindow::removeBreakPlaylistRows(const QModelIndexList &indexes)
+{
+    if (indexes.isEmpty() || m_playlistImporter.isRunning())
+        return;
+    QList<int> rows;
+    bool containsCurrentSong = false;
+    for (const auto &index : indexes) {
+        rows.append(index.row());
+        containsCurrentSong |= m_tableModelPlaylistSongs.isCurrentlyPlayingSong(index.data(Qt::UserRole).toInt());
+    }
+    const auto state = m_mediaBackendBm.state();
+    if (containsCurrentSong && (state == MediaBackend::PlayingState || state == MediaBackend::PausedState)) {
+        QMessageBox::warning(this, tr("Unable to remove"), tr("The current Break Music track cannot be removed while playing or paused."));
+        return;
+    }
+    if (m_tableModelPlaylistSongs.removeSongs(rows) && containsCurrentSong) {
+        resetBmLabels();
+        checkBoxBmBreakToggled(ui->checkBoxBmBreak->isChecked());
     }
 }
 
@@ -2811,20 +2764,21 @@ void MainWindow::comboBoxBmPlaylistsIndexChanged(const int &index) {
     ui->tableViewBmPlaylist->clearSelection();
 }
 
-void MainWindow::checkBoxBmBreakToggled(const bool &checked) {
-    if (!checked) {
-        auto nextSong = m_tableModelPlaylistSongs.getNextPlSong();
-        if (nextSong.has_value())
-            ui->labelBmNext->setText(nextSong->get().artist + " - " + nextSong->get().title);
+void MainWindow::checkBoxBmBreakToggled(const bool &checked)
+{
+    if (checked) {
+        ui->labelBmNext->setText(tr("None - Stopping after current song"));
         return;
     }
-    ui->labelBmNext->setText("None - Stopping after current song");
+    const auto nextSong = m_tableModelPlaylistSongs.getNextPlSong();
+    ui->labelBmNext->setText(nextSong ? nextSong->get().artist + " - " + nextSong->get().title
+                                     : tr("None - Breaking after current song"));
 }
 
-void MainWindow::tableViewBmDbDoubleClicked(const QModelIndex &index) {
-    int songId = index.sibling(index.row(), 0).data().toInt();
-    m_tableModelPlaylistSongs.addSong(songId);
-    m_tableModelPlaylistSongs.savePlaylistChanges();
+void MainWindow::tableViewBmDbDoubleClicked(const QModelIndex &index)
+{
+    if (index.isValid() && !m_playlistImporter.isRunning())
+        m_tableModelPlaylistSongs.addSong(index.siblingAtColumn(0).data().toInt());
 }
 
 void MainWindow::buttonBmStopClicked() {
@@ -2976,8 +2930,7 @@ void MainWindow::startBreakPlaylistImport(BreakPlaylistImportRequest request)
     progress->setWindowModality(Qt::NonModal);
     progress->setAutoClose(false);
     progress->setAutoReset(false);
-    // Playlist edits rewrite the displayed list. Pause them until the worker's
-    // append has been reflected in the models, so a stale view cannot erase it.
+    // Wait for the worker's append to reach the model before accepting more edits.
     const QList<QWidget *> widgets{ui->tableViewBmDb, ui->tableViewBmPlaylist,
         ui->btnPlTop, ui->btnPlUp, ui->btnPlDown, ui->btnPlBottom, ui->btnBmPlRandomize, bmDbDialog.get()};
     const QList<QAction *> actions{ui->actionPlaylistImport, ui->actionPlaylistNew,
@@ -3626,22 +3579,6 @@ void MainWindow::bmDatabaseAboutToUpdate() {
     ui->actionPlaylistCreateFromFolder->setEnabled(false);
 }
 
-void MainWindow::bmSongMoved(const int &oldPos, const int &newPos) {
-    int curPlPos = m_tableModelPlaylistSongs.currentPosition();
-    if (oldPos < curPlPos && newPos >= curPlPos)
-        curPlPos--;
-    else if (oldPos > curPlPos && newPos <= curPlPos)
-        curPlPos++;
-    else if (oldPos == curPlPos)
-        curPlPos = newPos;
-    m_tableModelPlaylistSongs.setCurrentPosition(curPlPos);
-    auto nextPlSong = m_tableModelPlaylistSongs.getNextPlSong();
-    if (!ui->checkBoxBmBreak->isChecked() && nextPlSong.has_value()) {
-        ui->labelBmNext->setText(nextPlSong->get().artist + " - " + nextPlSong->get().title);
-    } else
-        ui->labelBmNext->setText("None - Breaking after current song");
-}
-
 void MainWindow::sliderBmPositionPressed() {
     m_logger->trace("{} BM slider down", m_loggingPrefix);
     m_sliderBmPositionPressed = true;
@@ -4065,67 +4002,44 @@ void MainWindow::btnQBottomClicked() {
     rotationDataChanged();
 }
 
-void MainWindow::btnBmPlRandomizeClicked() {
-    if (m_tableModelPlaylistSongs.rowCount() < 2)
-        return;
-    m_tableModelPlaylistSongs.randomizePlaylist();
+void MainWindow::btnBmPlRandomizeClicked()
+{
+    if (!m_playlistImporter.isRunning() && m_tableModelPlaylistSongs.rowCount() >= 2)
+        m_tableModelPlaylistSongs.randomizePlaylist();
 }
 
-void MainWindow::btnPlTopClicked() {
-    auto indexes = ui->tableViewBmPlaylist->selectionModel()->selectedRows();
-    std::vector<int> plSongIds;
-    std::for_each(indexes.begin(), indexes.end(), [&](QModelIndex index) {
-        plSongIds.emplace_back(index.data().toInt());
-    });
-    std::for_each(plSongIds.rbegin(), plSongIds.rend(), [&](auto plSongId) {
-        m_tableModelPlaylistSongs.moveSong(m_tableModelPlaylistSongs.getSongPositionById(plSongId), 0);
-    });
-    m_tableModelPlaylistSongs.savePlaylistChanges();
-    auto topLeft = ui->tableViewBmPlaylist->model()->index(0, 0);
-    auto bottomRight = ui->tableViewBmPlaylist->model()->index((int) plSongIds.size() - 1, 7);
-    ui->tableViewBmPlaylist->selectionModel()->select(QItemSelection(topLeft, bottomRight),
-                                                      QItemSelectionModel::Select);
+void MainWindow::moveSelectedBreakPlaylistRows(int beforeRow)
+{
+    if (m_playlistImporter.isRunning())
+        return;
+    QList<int> rows;
+    for (const auto &index : ui->tableViewBmPlaylist->selectionModel()->selectedRows())
+        rows.append(index.row());
+    m_tableModelPlaylistSongs.moveSongs(rows, beforeRow);
 }
 
-void MainWindow::btnPlUpClicked() {
-    if (ui->tableViewBmPlaylist->selectionModel()->selectedRows().count() < 1)
-        return;
-    int curPos = ui->tableViewBmPlaylist->selectionModel()->selectedRows().at(0).row();
-    if (curPos == 0)
-        return;
-    m_tableModelPlaylistSongs.moveSong(curPos, curPos - 1);
-    m_tableModelPlaylistSongs.savePlaylistChanges();
-    ui->tableViewBmPlaylist->selectRow(curPos - 1);
+void MainWindow::btnPlTopClicked()
+{
+    moveSelectedBreakPlaylistRows(0);
 }
 
-void MainWindow::btnPlDownClicked() {
-    int maxPos = ui->tableViewBmPlaylist->model()->rowCount() - 1;
-    if (ui->tableViewBmPlaylist->selectionModel()->selectedRows().count() < 1)
-        return;
-    int curPos = ui->tableViewBmPlaylist->selectionModel()->selectedRows().at(0).row();
-    if (curPos == maxPos)
-        return;
-    m_tableModelPlaylistSongs.moveSong(curPos, curPos + 1);
-    m_tableModelPlaylistSongs.savePlaylistChanges();
-    ui->tableViewBmPlaylist->selectRow(curPos + 1);
+void MainWindow::btnPlUpClicked()
+{
+    const auto rows = ui->tableViewBmPlaylist->selectionModel()->selectedRows();
+    if (rows.size() == 1 && rows.first().row() > 0)
+        moveSelectedBreakPlaylistRows(rows.first().row() - 1);
 }
 
-void MainWindow::btnPlBottomClicked() {
-    auto indexes = ui->tableViewBmPlaylist->selectionModel()->selectedRows();
-    std::vector<int> plSongIds;
-    std::for_each(indexes.begin(), indexes.end(), [&](QModelIndex index) {
-        plSongIds.emplace_back(index.data().toInt());
-    });
-    std::for_each(plSongIds.begin(), plSongIds.end(), [&](auto plSongId) {
-        m_tableModelPlaylistSongs.moveSong(m_tableModelPlaylistSongs.getSongPositionById(plSongId),
-                                           m_tableModelPlaylistSongs.rowCount() - 1);
-    });
-    m_tableModelPlaylistSongs.savePlaylistChanges();
-    auto topLeft = ui->tableViewBmPlaylist->model()->index(
-            (int) (m_tableModelPlaylistSongs.rowCount() - plSongIds.size()), 0);
-    auto bottomRight = ui->tableViewBmPlaylist->model()->index(m_tableModelPlaylistSongs.rowCount() - 1, 7);
-    ui->tableViewBmPlaylist->selectionModel()->select(QItemSelection(topLeft, bottomRight),
-                                                      QItemSelectionModel::Select);
+void MainWindow::btnPlDownClicked()
+{
+    const auto rows = ui->tableViewBmPlaylist->selectionModel()->selectedRows();
+    if (rows.size() == 1 && rows.first().row() < m_tableModelPlaylistSongs.rowCount() - 1)
+        moveSelectedBreakPlaylistRows(rows.first().row() + 2);
+}
+
+void MainWindow::btnPlBottomClicked()
+{
+    moveSelectedBreakPlaylistRows(m_tableModelPlaylistSongs.rowCount());
 }
 
 void MainWindow::actionSoundClipsTriggered(const bool &checked) {

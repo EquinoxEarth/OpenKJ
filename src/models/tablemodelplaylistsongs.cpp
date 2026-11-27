@@ -1,8 +1,15 @@
 #include "tablemodelplaylistsongs.h"
 
-#include <QFileInfo>
+#include <QDataStream>
 #include <QPainter>
 #include <QSqlQuery>
+#include <QSqlDatabase>
+#include <QSet>
+#include <QScopeGuard>
+#include <functional>
+#include <iterator>
+#include <numeric>
+#include <stdexcept>
 #include <QSqlError>
 #include <random>
 #include <algorithm>
@@ -11,6 +18,33 @@
 #include <QJsonDocument>
 #include <QSvgRenderer>
 
+
+namespace {
+void executeChange(QSqlQuery &query)
+{
+    if (!query.exec())
+        throw std::runtime_error(query.lastError().text().toStdString());
+    if (query.numRowsAffected() != 1)
+        throw std::runtime_error("A playlist entry or library song is no longer available.");
+}
+
+void writePlaylist(const std::function<void(QSqlDatabase &)> &write)
+{
+    auto database = QSqlDatabase::database();
+    QSqlQuery begin(database);
+    // Reserve the writer before calculating positions. Background imports also write this table.
+    if (!begin.exec("BEGIN IMMEDIATE"))
+        throw std::runtime_error(begin.lastError().text().toStdString());
+    auto rollback = qScopeGuard([&] {
+        if (!database.rollback())
+            qWarning() << "Playlist rollback failed:" << database.lastError().text();
+    });
+    write(database);
+    if (!database.commit())
+        throw std::runtime_error(database.lastError().text().toStdString());
+    rollback.dismiss();
+}
+}
 
 TableModelPlaylistSongs::TableModelPlaylistSongs(TableModelBreakSongs &breakSongsModel, QObject *parent)
         : QAbstractTableModel(parent), m_breakSongsModel(breakSongsModel) {
@@ -51,7 +85,7 @@ int TableModelPlaylistSongs::columnCount([[maybe_unused]]const QModelIndex &pare
 }
 
 QVariant TableModelPlaylistSongs::data(const QModelIndex &index, int role) const {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() >= rowCount())
         return {};
     if (role == Qt::FontRole)
         return m_settings.applicationFont();
@@ -72,7 +106,7 @@ QVariant TableModelPlaylistSongs::data(const QModelIndex &index, int role) const
             case COL_ID:
                 return m_songs.at(index.row()).id;
             case COL_POSITION:
-                return m_songs.at(index.row()).position;
+                return index.row();
             case COL_ARTIST:
                 return m_songs.at(index.row()).artist;
             case COL_TITLE:
@@ -97,19 +131,19 @@ QVariant TableModelPlaylistSongs::data(const QModelIndex &index, int role) const
 }
 
 void TableModelPlaylistSongs::setCurrentPlaylist(const int playlistId) {
-    emit layoutAboutToBeChanged();
+    beginResetModel();
     m_curPlaylistId = playlistId;
     m_songs.clear();
     QSqlQuery query;
     query.prepare(
-            "SELECT bmplsongs.plsongid, bmplsongs.artist, bmplsongs.position, bmsongs.artist, bmsongs.title, bmsongs.Filename, bmsongs.path, bmsongs.Duration FROM bmplsongs INNER JOIN bmsongs ON bmsongs.songid=bmplsongs.Artist WHERE bmplsongs.playlist = :playlistId ORDER BY bmplsongs.position");
+            "SELECT bmplsongs.plsongid, bmplsongs.artist, COALESCE(bmplsongs.position, 0), bmsongs.artist, bmsongs.title, bmsongs.Filename, bmsongs.path, bmsongs.Duration FROM bmplsongs INNER JOIN bmsongs ON bmsongs.songid=bmplsongs.Artist WHERE bmplsongs.playlist = :playlistId ORDER BY COALESCE(bmplsongs.position, 0), bmplsongs.plsongid");
     query.bindValue(":playlistId", playlistId);
     query.exec();
     while (query.next()) {
         m_songs.push_back(PlaylistSong{
                 query.value(0).toInt(),
                 query.value(1).toInt(),
-                query.value(2).toInt(),
+                query.value(2).toLongLong(),
                 query.value(3).toString(),
                 query.value(4).toString(),
                 query.value(5).toString(),
@@ -117,155 +151,267 @@ void TableModelPlaylistSongs::setCurrentPlaylist(const int playlistId) {
                 query.value(7).toInt()
         });
     }
-    emit layoutChanged();
+    endResetModel();
     m_logger->info("{} Loaded {} songs from db on disk", m_loggingPrefix, m_songs.size());
 }
 
-void TableModelPlaylistSongs::setCurrentPosition(const int currentPos) {
-    emit layoutAboutToBeChanged();
-    m_currentPosition = currentPos;
-    m_playingPlSongId = getPlSongIdAtPos(currentPos);
+void TableModelPlaylistSongs::setCurrentPosition(int row)
+{
+    const int oldRow = m_playingPlaylist == m_curPlaylistId ? getSongPositionById(m_playingPlSongId) : -1;
+    m_playingPlSongId = getPlSongIdAtPos(row);
     m_playingPlaylist = m_curPlaylistId;
     emit playingPlSongIdChanged(m_playingPlSongId);
-    emit layoutChanged();
+    if (oldRow >= 0 && oldRow != row)
+        emit dataChanged(index(oldRow, 0), index(oldRow, columnCount() - 1));
+    if (m_playingPlSongId >= 0)
+        emit dataChanged(index(row, 0), index(row, columnCount() - 1));
 }
 
-void TableModelPlaylistSongs::savePlaylistChanges() {
-    QSqlQuery query;
-    query.exec("BEGIN TRANSACTION");
-    query.prepare("DELETE FROM bmplsongs WHERE playlist = :playlist");
-    query.bindValue(":playlist", m_curPlaylistId);
-    query.exec();
-    query.prepare("INSERT INTO bmplsongs (plsongid,playlist,position,artist,title,filename,duration,path)"
-                  "VALUES(:plsongid,:playlist,:position,:bmsongid,:bmsongid,:bmsongid,:bmsongid,:bmsongid)");
-    std::for_each(m_songs.begin(), m_songs.end(), [&](PlaylistSong &song) {
-        query.bindValue(":plsongid", song.id);
-        query.bindValue(":playlist", m_curPlaylistId);
-        query.bindValue(":position", song.position);
-        query.bindValue(":bmsongid", song.breakSongId);
-        query.exec();
-    });
-    query.exec("COMMIT");
-    if (auto error = query.lastError(); error.type() != QSqlError::NoError)
-        m_logger->error("{} DB error while saving playlist changes: {}", m_loggingPrefix, error.text().toStdString());
-    else
-        m_logger->debug("{} Playlist changes saved to db", m_loggingPrefix);
+void TableModelPlaylistSongs::reportSaveError(const QString &error)
+{
+    m_logger->error("{} Could not save playlist edit: {}", m_loggingPrefix, error.toStdString());
+    emit playlistSaveFailed(error);
 }
 
-void TableModelPlaylistSongs::moveSong(const int oldPosition, const int newPosition) {
-    if (oldPosition == newPosition)
-        return;
-    emit layoutAboutToBeChanged();
-    if (oldPosition > newPosition) {
-        // moving up
-        std::for_each(m_songs.begin(), m_songs.end(), [&oldPosition, &newPosition](PlaylistSong &song) {
-            if (song.position == oldPosition)
-                song.position = newPosition;
-            else if (song.position >= newPosition && song.position < oldPosition)
-                song.position++;
+bool TableModelPlaylistSongs::addSong(int songId)
+{
+    return insertSongs({songId}, rowCount());
+}
+
+bool TableModelPlaylistSongs::insertSongs(const QList<int> &songIds, int row)
+{
+    if (songIds.isEmpty() || row < 0 || row > rowCount())
+        return false;
+
+    std::vector<PlaylistSong> inserted;
+    inserted.reserve(songIds.size());
+    try {
+        for (int songId : songIds) {
+            const auto &song = m_breakSongsModel.getSong(songId);
+            inserted.push_back({0, song.id, 0, song.artist, song.title, song.filename, song.path, song.duration});
+        }
+
+        writePlaylist([&](QSqlDatabase &database) {
+            QSqlQuery query(database);
+            if (!query.prepare("SELECT 1 FROM bmplaylists WHERE playlistid = ?"))
+                throw std::runtime_error(query.lastError().text().toStdString());
+            query.addBindValue(m_curPlaylistId);
+            if (!query.exec())
+                throw std::runtime_error(query.lastError().text().toStdString());
+            if (!query.next()) {
+                if (query.lastError().isValid())
+                    throw std::runtime_error(query.lastError().text().toStdString());
+                throw std::runtime_error("The destination playlist is no longer available.");
+            }
+            query.finish();
+
+            qint64 position;
+            if (row == rowCount()) {
+                if (!query.prepare("SELECT COALESCE(MAX(position), -1) FROM bmplsongs WHERE playlist = ?"))
+                    throw std::runtime_error(query.lastError().text().toStdString());
+                query.addBindValue(m_curPlaylistId);
+                if (!query.exec() || !query.next())
+                    throw std::runtime_error(query.lastError().text().toStdString());
+                position = std::max(qint64(-1), query.value(0).toLongLong()) + 1;
+                query.finish();
+            } else {
+                const auto &anchor = m_songs[row];
+                position = anchor.position;
+                // The entry ID breaks ties left by older versions with duplicate positions.
+                if (!query.prepare("UPDATE bmplsongs SET position = COALESCE(position, 0) + :count "
+                                   "WHERE playlist = :playlist AND (COALESCE(position, 0), plsongid) >= (:pos, :id)"))
+                    throw std::runtime_error(query.lastError().text().toStdString());
+                query.bindValue(":count", songIds.size());
+                query.bindValue(":playlist", m_curPlaylistId);
+                query.bindValue(":pos", position);
+                query.bindValue(":id", anchor.id);
+                if (!query.exec())
+                    throw std::runtime_error(query.lastError().text().toStdString());
+            }
+
+            if (!query.prepare("INSERT INTO bmplsongs (playlist, position, artist, title, filename, duration, path) "
+                               "SELECT :playlist, :pos, songid, songid, songid, songid, songid "
+                               "FROM bmsongs WHERE songid = :song"))
+                throw std::runtime_error(query.lastError().text().toStdString());
+            query.bindValue(":playlist", m_curPlaylistId);
+            for (auto &song : inserted) {
+                song.position = position++;
+                query.bindValue(":pos", song.position);
+                query.bindValue(":song", song.breakSongId);
+                executeChange(query);
+                song.id = query.lastInsertId().toInt();
+            }
         });
-    } else {
-        // moving down
-        std::for_each(m_songs.begin(), m_songs.end(), [&oldPosition, &newPosition](PlaylistSong &song) {
-            if (song.position == oldPosition)
-                song.position = newPosition;
-            else if (song.position > oldPosition && song.position <= newPosition)
-                song.position--;
-        });
+    } catch (const std::out_of_range &) {
+        reportSaveError(tr("A selected track is no longer in the Break Music library."));
+        return false;
+    } catch (const std::runtime_error &error) {
+        reportSaveError(QString::fromUtf8(error.what()));
+        return false;
     }
-    std::sort(m_songs.begin(), m_songs.end(), [](PlaylistSong &songA, PlaylistSong &songB) {
-        return (songA.position < songB.position);
-    });
-    emit layoutChanged();
+
+    beginInsertRows({}, row, row + static_cast<int>(inserted.size()) - 1);
+    for (auto it = m_songs.begin() + row; it != m_songs.end(); ++it)
+        it->position += static_cast<qint64>(inserted.size());
+    m_songs.insert(m_songs.begin() + row, std::make_move_iterator(inserted.begin()),
+                   std::make_move_iterator(inserted.end()));
+    endInsertRows();
+    emit playlistEdited();
+    return true;
 }
 
-void TableModelPlaylistSongs::addSong(const int songId) {
+bool TableModelPlaylistSongs::removeSongs(const QList<int> &rows)
+{
+    if (rows.isEmpty())
+        return false;
+    QSet<int> ids;
+    for (int row : rows) {
+        if (row < 0 || row >= rowCount())
+            return false;
+        ids.insert(m_songs[row].id);
+    }
+
+    try {
+        writePlaylist([&](QSqlDatabase &database) {
+            QSqlQuery query(database);
+            if (!query.prepare("DELETE FROM bmplsongs WHERE playlist = :playlist AND plsongid = :id"))
+                throw std::runtime_error(query.lastError().text().toStdString());
+            query.bindValue(":playlist", m_curPlaylistId);
+            for (int id : ids) {
+                query.bindValue(":id", id);
+                executeChange(query);
+            }
+        });
+    } catch (const std::runtime_error &error) {
+        reportSaveError(QString::fromUtf8(error.what()));
+        return false;
+    }
+
+    // Keep gaps in the stored positions. Playback and the table use visible row order.
+    beginResetModel();
+    std::erase_if(m_songs, [&](const auto &song) { return ids.contains(song.id); });
+    if (m_playingPlaylist == m_curPlaylistId && ids.contains(m_playingPlSongId)) {
+        m_playingPlSongId = -1;
+        emit playingPlSongIdChanged(-1);
+    }
+    endResetModel();
+    emit playlistEdited();
+    return true;
+}
+
+bool TableModelPlaylistSongs::moveSongs(const QList<int> &rows, int beforeRow)
+{
+    if (rows.isEmpty() || beforeRow < 0 || beforeRow > rowCount())
+        return false;
+    QList<int> moving = rows;
+    std::sort(moving.begin(), moving.end());
+    moving.erase(std::unique(moving.begin(), moving.end()), moving.end());
+    if (moving.front() < 0 || moving.back() >= rowCount())
+        return false;
+
+    std::vector<int> order;
+    order.reserve(m_songs.size());
+    auto nextMoving = moving.cbegin();
+    for (int row = 0; row < rowCount(); ++row) {
+        if (nextMoving != moving.cend() && *nextMoving == row)
+            ++nextMoving;
+        else
+            order.push_back(row);
+    }
+    const auto movedBefore = std::lower_bound(moving.cbegin(), moving.cend(), beforeRow) - moving.cbegin();
+    order.insert(order.begin() + beforeRow - movedBefore, moving.cbegin(), moving.cend());
+    return saveOrder(order);
+}
+
+bool TableModelPlaylistSongs::saveOrder(const std::vector<int> &order)
+{
+    int first = 0;
+    while (first < rowCount() && order[first] == first)
+        ++first;
+    if (first == rowCount())
+        return true;
+    int last = rowCount() - 1;
+    while (order[last] == last)
+        --last;
+
+    // Reuse the existing position slots where possible, including gaps from deletions.
+    // A legacy tie may require advancing the next slot even beyond the moved range.
+    std::vector<qint64> positions;
+    auto position = first == 0 ? m_songs.front().position : m_songs[first - 1].position + 1;
+    for (int row = first; row < rowCount(); ++row) {
+        if (row > last && position <= m_songs[row].position)
+            break;
+        position = std::max(position, m_songs[row].position);
+        positions.push_back(position++);
+    }
+
+    try {
+        writePlaylist([&](QSqlDatabase &database) {
+            QSqlQuery query(database);
+            if (!query.prepare("UPDATE bmplsongs SET position = :pos WHERE playlist = :playlist AND plsongid = :id"))
+                throw std::runtime_error(query.lastError().text().toStdString());
+            query.bindValue(":playlist", m_curPlaylistId);
+            for (std::size_t offset = 0; offset < positions.size(); ++offset) {
+                const auto &song = m_songs[order[first + offset]];
+                if (song.position == positions[offset])
+                    continue;
+                query.bindValue(":pos", positions[offset]);
+                query.bindValue(":id", song.id);
+                executeChange(query);
+            }
+        });
+    } catch (const std::runtime_error &error) {
+        reportSaveError(QString::fromUtf8(error.what()));
+        return false;
+    }
+
     emit layoutAboutToBeChanged();
-    auto breakSong = m_breakSongsModel.getSong(songId);
-    QSqlQuery query;
-    query.prepare("INSERT INTO bmplsongs (playlist,position,artist,title,filename,duration,path)"
-                  "VALUES(:playlist,:position,:bmsongid,:bmsongid,:bmsongid,:bmsongid,:bmsongid)");
-    query.bindValue(":playlist", m_curPlaylistId);
-    query.bindValue(":position", (int) m_songs.size());
-    query.bindValue(":bmsongid", breakSong.id);
-    query.exec();
-    auto plSongId = query.lastInsertId();
-    m_songs.emplace_back(PlaylistSong{
-            plSongId.toInt(),
-            breakSong.id,
-            (int) m_songs.size(),
-            breakSong.artist,
-            breakSong.title,
-            breakSong.filename,
-            breakSong.path,
-            breakSong.duration
-    });
+    const auto oldIndexes = persistentIndexList();
+    std::vector<int> newRows(order.size());
+    std::vector<PlaylistSong> reordered;
+    reordered.reserve(order.size());
+    for (int row = 0; row < rowCount(); ++row) {
+        const int oldRow = order[row];
+        newRows[oldRow] = row;
+        reordered.push_back(std::move(m_songs[oldRow]));
+        if (row >= first && static_cast<std::size_t>(row - first) < positions.size())
+            reordered.back().position = positions[row - first];
+    }
+    m_songs.swap(reordered);
+    QModelIndexList newIndexes;
+    newIndexes.reserve(oldIndexes.size());
+    for (const auto &old : oldIndexes)
+        newIndexes.append(index(newRows[old.row()], old.column()));
+    changePersistentIndexList(oldIndexes, newIndexes);
     emit layoutChanged();
+    emit playlistEdited();
+    return true;
 }
 
-void TableModelPlaylistSongs::insertSong(const int songId, const int position) {
-    addSong(songId);
-    moveSong(static_cast<int>(m_songs.size()) - 1, position);
-}
-
-void TableModelPlaylistSongs::deleteSong(const int position) {
-    m_logger->debug("{} Songs before delete: {}", m_loggingPrefix, m_songs.size());
-    emit layoutAboutToBeChanged();
-    auto it = std::remove_if(m_songs.begin(), m_songs.end(), [&position](PlaylistSong &song) {
-        return (song.position == position);
-    });
-    m_songs.erase(it, m_songs.end());
-    std::for_each(m_songs.begin(), m_songs.end(), [&position](PlaylistSong &song) {
-        if (song.position > position)
-            song.position--;
-    });
-    emit layoutChanged();
-    m_logger->debug("{} Songs after delete: {}", m_loggingPrefix, m_songs.size());
-}
-
-int TableModelPlaylistSongs::currentPlaylist() const {
+int TableModelPlaylistSongs::currentPlaylist() const
+{
     return m_curPlaylistId;
 }
 
-int TableModelPlaylistSongs::randomizePlaylist() {
-    emit layoutAboutToBeChanged();
-    std::random_device rd;
-    std::mt19937 g(rd());
-    std::shuffle(m_songs.begin(), m_songs.end(), g);
-    int songPos{0};
-    int newCurPos{-1};
-    std::for_each(m_songs.begin(), m_songs.end(), [&](PlaylistSong &song) {
-        if (song.position == m_currentPosition) {
-            song.position = songPos++;
-            newCurPos = song.position;
-        } else
-            song.position = songPos++;
-    });
-    std::sort(m_songs.begin(), m_songs.end(), [](const PlaylistSong &a, const PlaylistSong &b) {
-        return (a.position < b.position);
-    });
-    savePlaylistChanges();
-    emit layoutChanged();
-    setCurrentPosition(newCurPos);
-    return newCurPos;
+void TableModelPlaylistSongs::randomizePlaylist()
+{
+    std::vector<int> order(m_songs.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::mt19937 generator(std::random_device{}());
+    std::shuffle(order.begin(), order.end(), generator);
+    saveOrder(order);
 }
 
-int TableModelPlaylistSongs::getPlSongIdAtPos(const int position) const {
-    auto it = std::find_if(m_songs.begin(), m_songs.end(), [&position](const PlaylistSong &song) {
-        return (song.position == position);
-    });
-    if (it == m_songs.end())
-        return -1;
-    return it->id;
+int TableModelPlaylistSongs::getPlSongIdAtPos(int row) const
+{
+    return row >= 0 && row < rowCount() ? m_songs[row].id : -1;
 }
 
-int TableModelPlaylistSongs::getSongPositionById(const int plSongId) const {
-    auto it = std::find_if(m_songs.begin(), m_songs.end(), [&plSongId](const PlaylistSong &song) {
-        return (song.id == plSongId);
-    });
-    if (it == m_songs.end())
-        return -1;
-    return it->position;
+int TableModelPlaylistSongs::getSongPositionById(int plSongId) const
+{
+    const auto it = std::find_if(m_songs.cbegin(), m_songs.cend(),
+                                 [plSongId](const auto &song) { return song.id == plSongId; });
+    return it == m_songs.cend() ? -1 : static_cast<int>(it - m_songs.cbegin());
 }
 
 void ItemDelegatePlaylistSongs::resizeIconsForFont(const QFont &font) {
@@ -314,98 +460,72 @@ void ItemDelegatePlaylistSongs::setPlayingPlSongId(int plSongId) {
     m_playingPlSongId = plSongId;
 }
 
-QStringList TableModelPlaylistSongs::mimeTypes() const {
-    QStringList types;
-    types << "integer/songid";
-    types << "integer/queuepos";
-    types << "application/vnd.bmsongid.list";
-    types << "application/plsongids";
-    return types;
+QStringList TableModelPlaylistSongs::mimeTypes() const
+{
+    return {"application/vnd.bmsongid.list", "application/plsongids"};
 }
 
-QMimeData *TableModelPlaylistSongs::mimeData(const QModelIndexList &indexes) const {
-    auto mimeData = new QMimeData();
-    mimeData->setData("integer/queuepos",
-                      indexes.at(0).sibling(indexes.at(0).row(), COL_POSITION).data().toByteArray().data());
-    if (indexes.size() > 1) {
-        QJsonArray jArr;
-        std::for_each(indexes.begin(), indexes.end(), [&](QModelIndex index) {
-            // Just using 3 here because it's the first column that's included in the index list
-            if (index.column() != 3)
-                return;
-            jArr.append(index.sibling(index.row(), COL_ID).data().toInt());
-        });
-        QJsonDocument jDoc(jArr);
-        mimeData->setData("application/plsongids", jDoc.toJson());
+QMimeData *TableModelPlaylistSongs::mimeData(const QModelIndexList &indexes) const
+{
+    auto *mimeData = new QMimeData();
+    QSet<int> rows;
+    for (const auto &index : indexes)
+        rows.insert(index.row());
+    auto ordered = rows.values();
+    std::sort(ordered.begin(), ordered.end());
+
+    QJsonArray ids;
+    for (int row : ordered) {
+        const int id = getPlSongIdAtPos(row);
+        if (id > 0)
+            ids.append(id);
     }
+    if (!ids.isEmpty())
+        mimeData->setData("application/plsongids", QJsonDocument(ids).toJson(QJsonDocument::Compact));
     return mimeData;
 }
 
-bool TableModelPlaylistSongs::canDropMimeData(const QMimeData *data, Qt::DropAction action, int row, int column,
-                                              const QModelIndex &parent) const {
-    if (data->hasFormat("application/plsongids") && action == Qt::MoveAction)
-        return true;
-    if (data->hasFormat("application/vnd.bmsongid.list") && action == Qt::CopyAction)
-        return true;
-    return false;
+bool TableModelPlaylistSongs::canDropMimeData(const QMimeData *data, Qt::DropAction action,
+                                              int, int, const QModelIndex &) const
+{
+    return (action == Qt::MoveAction && data->hasFormat("application/plsongids")) ||
+           (action == Qt::CopyAction && data->hasFormat("application/vnd.bmsongid.list"));
 }
 
 bool TableModelPlaylistSongs::dropMimeData(const QMimeData *data, Qt::DropAction action, int row, int column,
-                                           const QModelIndex &parent) {
-    Q_UNUSED(column)
+                                           const QModelIndex &parent)
+{
+    if (!canDropMimeData(data, action, row, column, parent))
+        return false;
+    int beforeRow = parent.isValid() ? parent.row() : row;
+    if (beforeRow < 0)
+        beforeRow = rowCount();
+    if (action == Qt::CopyAction) {
+        auto encoded = data->data("application/vnd.bmsongid.list");
+        QDataStream stream(&encoded, QIODevice::ReadOnly);
+        QList<int> songIds;
+        stream >> songIds;
+        return stream.status() == QDataStream::Ok && stream.atEnd() && insertSongs(songIds, beforeRow);
+    }
 
-    if (data->hasFormat("application/plsongids") && action == Qt::MoveAction) {
-        QJsonDocument jDoc = QJsonDocument::fromJson(data->data("application/plsongids"));
-        QJsonArray jArr = jDoc.array();
-        auto ids = jArr.toVariantList();
-        int droprow{0};
-        if (parent.row() >= 0)
-            droprow = parent.row();
-        else if (row >= 0)
-            droprow = row;
-        else
-            droprow = static_cast<int>(m_songs.size()) - 1;
-        if (getSongPositionById(ids.at(0).toInt()) > droprow)
-            std::reverse(ids.begin(), ids.end());
-        std::for_each(ids.begin(), ids.end(), [&](auto val) {
-            int oldPosition = getSongPositionById(val.toInt());
-            if (oldPosition < droprow && droprow != m_songs.size() - 1)
-                moveSong(oldPosition, droprow - 1);
-            else
-                moveSong(oldPosition, droprow);
-        });
-        if (droprow == rowCount() - 1) {
-            // moving to bottom
-            emit bmPlSongsMoved(droprow - ids.size() + 1, 0, rowCount() - 1, columnCount() - 1);
-        } else if (getSongPositionById(ids.at(0).toInt()) < droprow) {
-            // moving down
-            emit bmPlSongsMoved(droprow - ids.size(), 0, droprow - 1, columnCount() - 1);
-        } else {
-            // moving up
-            emit bmPlSongsMoved(droprow, 0, droprow + ids.size() - 1, columnCount() - 1);
-        }
-        savePlaylistChanges();
-        return true;
+    const auto ids = QJsonDocument::fromJson(data->data("application/plsongids")).array();
+    QSet<int> movingIds;
+    for (const auto &id : ids)
+        movingIds.insert(id.toInt());
+    if (movingIds.isEmpty() || movingIds.contains(0) || movingIds.size() != ids.size())
+        return false;
+
+    QList<int> rows;
+    for (int current = 0; current < rowCount(); ++current) {
+        if (movingIds.contains(m_songs[current].id))
+            rows.append(current);
     }
-    if (data->hasFormat("application/vnd.bmsongid.list") && action == Qt::CopyAction) {
-        QByteArray encodedData = data->data("application/vnd.bmsongid.list");
-        QDataStream stream(&encodedData, QIODevice::ReadOnly);
-        QList<int> songids;
-        stream >> songids;
-        unsigned int droprow;
-        if (parent.row() >= 0)
-            droprow = parent.row();
-        else if (row >= 0)
-            droprow = row;
-        else
-            droprow = rowCount();
-        for (int i = songids.size() - 1; i >= 0; i--) {
-            insertSong(songids.at(i), static_cast<int>(droprow));
-        }
-        savePlaylistChanges();
-        return true;
-    }
-    return false;
+    if (rows.size() != movingIds.size())
+        return false;
+    // Dropping on the last row sends the selection to the end.
+    if (parent.isValid() && beforeRow == rowCount() - 1)
+        beforeRow = rowCount();
+    return moveSongs(rows, beforeRow);
 }
 
 Qt::DropActions TableModelPlaylistSongs::supportedDropActions() const {
@@ -416,40 +536,29 @@ Qt::ItemFlags TableModelPlaylistSongs::flags([[maybe_unused]]const QModelIndex &
     return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled;
 }
 
-std::optional<std::reference_wrapper<PlaylistSong>> TableModelPlaylistSongs::getPlSong(const int plSongId) {
-    auto it = std::find_if(m_songs.begin(), m_songs.end(), [&plSongId](const PlaylistSong &song) {
-        return (song.id == plSongId);
-    });
-    if (it != m_songs.end())
-        return *it;
-    return std::nullopt;
+std::optional<std::reference_wrapper<PlaylistSong>> TableModelPlaylistSongs::getPlSong(int plSongId)
+{
+    return getPlSongByPosition(getSongPositionById(plSongId));
 }
 
-std::optional<std::reference_wrapper<PlaylistSong>> TableModelPlaylistSongs::getPlSongByPosition(const int position) {
-    auto it = std::find_if(m_songs.begin(), m_songs.end(), [&position](const PlaylistSong &song) {
-        return (song.position == position);
-    });
-    if (it == m_songs.end()) {
+std::optional<std::reference_wrapper<PlaylistSong>> TableModelPlaylistSongs::getPlSongByPosition(int row)
+{
+    if (row < 0 || row >= rowCount())
         return std::nullopt;
-    }
-    return *it;
+    return m_songs[row];
 }
 
-std::optional<std::reference_wrapper<PlaylistSong>> TableModelPlaylistSongs::getNextPlSong() {
+std::optional<std::reference_wrapper<PlaylistSong>> TableModelPlaylistSongs::getNextPlSong()
+{
     if (m_songs.empty())
         return std::nullopt;
-    if (m_playingPlaylist != m_curPlaylistId)
-        return getPlSongByPosition(0);
-    auto curSong = getCurrentSong();
-    if (!curSong.has_value())
-        return getPlSongByPosition(0);
-    if (curSong->get().position < m_songs.size() - 1)
-        return getPlSongByPosition(curSong->get().position + 1);
-    return getPlSongByPosition(0);
+    const int current = m_playingPlaylist == m_curPlaylistId ? getSongPositionById(m_playingPlSongId) : -1;
+    return getPlSongByPosition((current + 1) % rowCount());
 }
 
-std::optional<std::reference_wrapper<PlaylistSong>> TableModelPlaylistSongs::getCurrentSong() {
-    return getPlSong(m_playingPlSongId);
+std::optional<std::reference_wrapper<PlaylistSong>> TableModelPlaylistSongs::getCurrentSong()
+{
+    return m_playingPlaylist == m_curPlaylistId ? getPlSong(m_playingPlSongId) : std::nullopt;
 }
 
 bool TableModelPlaylistSongs::isCurrentlyPlayingSong(int plSongId) const {

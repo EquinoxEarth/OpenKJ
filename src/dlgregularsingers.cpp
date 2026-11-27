@@ -3,14 +3,13 @@
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
-#include <QSqlQuery>
+#include <QHeaderView>
 
 
 DlgRegularSingers::DlgRegularSingers(TableModelRotation *rotationModel, QWidget *parent) :
     QDialog(parent),
     ui(new Ui::DlgRegularSingers)
 {
-    m_rtClickHistorySingerId = -1;
     ui->setupUi(this);
     m_settings.restoreWindowState(this);
     ui->tableViewRegulars->setModel(&m_historySingersModel);
@@ -38,7 +37,6 @@ DlgRegularSingers::~DlgRegularSingers()
 void DlgRegularSingers::regularsChanged()
 {
     m_historySingersModel.loadSingers();
-    //regModel->select();
 }
 
 void DlgRegularSingers::on_btnClose_clicked()
@@ -48,92 +46,85 @@ void DlgRegularSingers::on_btnClose_clicked()
 
 void DlgRegularSingers::on_tableViewRegulars_clicked(const QModelIndex &index)
 {
-    if (index.column() == 3)
-    {
+    if (index.column() == 3) {
         on_tableViewRegulars_doubleClicked(index);
         return;
     }
-    if (index.column() == 4)
-    {
-        QMessageBox msgBox(this);
-        msgBox.setText(tr("Are you sure you want to delete this singer's history?"));
-        msgBox.setInformativeText(tr("This will completely remove this singer's song history from the database and can not be undone."));
-        QPushButton *yesButton = msgBox.addButton(QMessageBox::Yes);
-        msgBox.addButton(QMessageBox::Cancel);
-        msgBox.exec();
-        if (msgBox.clickedButton() == yesButton)
-        {
-            m_historySingersModel.deleteHistory(index.sibling(index.row(), 0).data().toInt());
-        }
-    }
+    if (index.column() != 4)
+        return;
+
+    const auto singer = m_historySingersModel.getSinger(index.siblingAtColumn(0).data().toInt());
+    if (singer.historySingerId <= 0)
+        return;
+
+    QMessageBox confirm(QMessageBox::Warning, tr("Delete singer history"),
+                        tr("Delete all song history for %1?").arg(singer.name),
+                        QMessageBox::Yes | QMessageBox::Cancel, this);
+    confirm.setTextFormat(Qt::PlainText);
+    confirm.setInformativeText(tr("This permanently removes the singer and their song history."));
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    if (confirm.exec() == QMessageBox::Yes)
+        showHistoryEditError(m_historySingersModel.deleteHistory(singer));
 }
 
 void DlgRegularSingers::on_tableViewRegulars_customContextMenuRequested(const QPoint &pos)
 {
-    QModelIndex index = ui->tableViewRegulars->indexAt(pos);
-    if (index.isValid())
-    {
-        m_rtClickHistorySingerId = index.sibling(index.row(),0).data().toInt();
-        QMenu contextMenu(this);
-        contextMenu.addAction(tr("Rename"), this, &DlgRegularSingers::renameHistorySinger);
-        contextMenu.exec(QCursor::pos());
+    const auto index = ui->tableViewRegulars->indexAt(pos);
+    const auto singer = m_historySingersModel.getSinger(index.siblingAtColumn(0).data().toInt());
+    if (singer.historySingerId <= 0)
+        return;
+
+    QMenu contextMenu(this);
+    contextMenu.addAction(tr("Rename"), this, [this, singer] { renameHistorySinger(singer); });
+    contextMenu.exec(QCursor::pos());
+}
+
+void DlgRegularSingers::renameHistorySinger(const okj::HistorySinger &singer)
+{
+    bool accepted;
+    const auto name = QInputDialog::getText(this, tr("Rename history singer"), tr("New name:"), QLineEdit::Normal,
+                                            singer.name, &accepted).trimmed();
+    if (!accepted || name == singer.name)
+        return;
+
+    int rotationSingerId = -1;
+    if (!name.isEmpty()) {
+        const auto matching = m_rotModel->getSingerByName(singer.name);
+        if (matching.isValid()) {
+            const auto answer = QMessageBox::question(this, tr("Rename matching rotation singer?"),
+                tr("This singer is in the rotation. Choose Yes to rename both, or No to rename only the history."),
+                QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Yes);
+            if (answer == QMessageBox::Cancel)
+                return;
+            if (answer == QMessageBox::Yes)
+                rotationSingerId = matching.id;
+        }
+    }
+
+    const auto error = m_historySingersModel.rename(singer, name, rotationSingerId);
+    if (!error.isEmpty()) {
+        showHistoryEditError(error);
+        return;
+    }
+    if (rotationSingerId > 0) {
+        m_rotModel->loadData();
+        emit rotationSingerRenamed(rotationSingerId, name);
     }
 }
 
-void DlgRegularSingers::renameHistorySinger()
+void DlgRegularSingers::showHistoryEditError(const QString &error)
 {
-    bool ok;
-    QString currentName = m_historySingersModel.getName(m_rtClickHistorySingerId);
-    QString name = QInputDialog::getText(this, tr("Rename history singer"), tr("New name:"), QLineEdit::Normal, currentName, &ok);
-
-    if (name.isEmpty() || !ok || name == currentName)
+    if (error.isEmpty())
         return;
-    if (m_historySingersModel.exists(name) && name.toLower() != currentName.toLower())
-    {
-        QMessageBox::warning(
-                    this,
-                    tr("A history singer with this name already exists!"),
-                    tr("A history singer named ") + name + tr(" already exists. Please choose a unique name and try again. "
-                                                              "The operation has been cancelled."),
-                    QMessageBox::Ok
-                    );
-        return;
-    }
-    if (m_rotModel->singerExists(currentName))
-    {
-        if (!m_rotModel->singerExists(name))
-        {
-            auto answer = QMessageBox::question(this,
-                                                "Rename matching rotation singer?",
-                                                "This singer appears to currently be in the rotation, and no singer matching the new name "
-                                                "exists.  Would you like to rename the roation singer as well?",
-                                                QMessageBox::StandardButtons(QMessageBox::Yes|QMessageBox::No),
-                                                QMessageBox::Yes
-                                                );
-            if (answer == QMessageBox::No)
-                return;
-            m_rotModel->singerSetName(m_rotModel->getSingerByName(currentName).id, name);
-        }
-        else
-        {
-            auto answer = QMessageBox::question(this,
-                                                "Can't rename the matching rotation singer!",
-                                                "This singer appears to currently be in the rotation, but another rotation singer also "
-                                                "exists which conflicts with the new name. OpenKJ will be unable to rename the matching "
-                                                "rotation singer and history data may be lost. Would you like to rename the singer anyway?"
-                                                );
-            if (answer == QMessageBox::No)
-                return;
-        }
-    }
-    m_historySingersModel.rename(m_rtClickHistorySingerId, name);
+    auto *notice = new QMessageBox(QMessageBox::Warning, tr("History edit failed"), error, QMessageBox::Ok, this);
+    notice->setTextFormat(Qt::PlainText);
+    notice->setAttribute(Qt::WA_DeleteOnClose);
+    notice->open();
 }
 
-void DlgRegularSingers::on_lineEditSearch_textChanged(const QString &arg1)
+void DlgRegularSingers::on_lineEditSearch_textChanged(const QString &filter)
 {
-    m_historySingersModel.filter(arg1);
-    //proxyModel->setFilterString(QString("%1").arg(arg1));
-    //proxyModel->sort(1);
+    m_historySingersModel.filter(filter);
 }
 
 void DlgRegularSingers::on_tableViewRegulars_doubleClicked(const QModelIndex &index)

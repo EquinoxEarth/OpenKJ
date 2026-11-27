@@ -903,6 +903,14 @@ void MainWindow::setupConnections() {
     connect(&m_dlgRegularSingers.historySingersModel(), &TableModelHistorySingers::historySingersModified, [&]() {
         m_historySongsModel.refresh();
     });
+    connect(&m_dlgRegularSingers, &DlgRegularSingers::rotationSingerRenamed, this,
+            [this](int singerId, const QString &name) {
+        if (ui->tableViewRotation->currentIndex().data(Qt::UserRole).toInt() == singerId) {
+            const QSignalBlocker block(ui->lineEditHistorySearch);
+            ui->lineEditHistorySearch->clear();
+            m_historySongsModel.loadSinger(name);
+        }
+    });
     connect(&m_qModel, &TableModelQueueSongs::queueModified, &m_dlgRegularSingers, &DlgRegularSingers::regularsChanged);
     connect(&m_timerSlowUiUpdate, &QTimer::timeout, this, &MainWindow::updateRotationDuration);
     connect(&m_qModel, &TableModelQueueSongs::queueModified, [&]() {

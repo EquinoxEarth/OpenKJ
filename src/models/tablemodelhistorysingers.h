@@ -4,11 +4,14 @@
 #include <QAbstractTableModel>
 #include <QIcon>
 #include <QItemDelegate>
+#include <functional>
 #include "settings.h"
 #include "okjtypes.h"
 #include <spdlog/spdlog.h>
 #include <spdlog/async_logger.h>
 #include "logging.h"
+
+class QSqlQuery;
 
 std::ostream& operator<<(std::ostream& os, const QString& s);
 
@@ -39,6 +42,7 @@ private:
     std::vector<okj::HistorySinger> m_singers;
     QString m_filterString;
     Settings m_settings;
+    QString editHistory(const okj::HistorySinger &singer, const std::function<QString(QSqlQuery &)> &edit);
 
 public:
     explicit TableModelHistorySingers(QObject *parent = nullptr);
@@ -48,11 +52,8 @@ public:
     [[nodiscard]] QVariant data(const QModelIndex &index, int role) const override;
     [[nodiscard]] static int getSongCount(int historySingerId) ;
     void loadSingers();
-    [[nodiscard]] QString getName(int historySingerId) const;
-    [[nodiscard]] bool exists(const QString &name) const;
-    [[nodiscard]] int getId(const QString &historySingerName) const;
-    void deleteHistory(int historySingerId);
-    bool rename(int historySingerId, const QString &newName);
+    [[nodiscard]] QString deleteHistory(const okj::HistorySinger &singer);
+    [[nodiscard]] QString rename(const okj::HistorySinger &singer, const QString &newName, int rotationSingerId = -1);
     void filter(const QString &filterString);
     std::vector<okj::HistorySinger> &singers();
     okj::HistorySinger getSinger(int historySingerId);

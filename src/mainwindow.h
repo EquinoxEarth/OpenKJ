@@ -5,6 +5,7 @@
 #include "customlineedit.h"
 #include <QtSql>
 #include <QSortFilterProxyModel>
+#include <QSqlTableModel>
 #include <QTemporaryDir>
 #include <QDir>
 #include <QSplashScreen>

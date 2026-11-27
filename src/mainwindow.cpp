@@ -1224,6 +1224,7 @@ void MainWindow::initDatabaseWorker() {
 
     // Connection: Worker events -> Model slots
     connect(m_dbWorker, &DatabaseWorker::singerAdded, &m_rotModel, &TableModelRotation::onSingerAdded);
+    connect(m_dbWorker, &DatabaseWorker::regularSingerSaved, &m_dlgRegularSingers, &DlgRegularSingers::regularsChanged);
     connect(m_dbWorker, &DatabaseWorker::karaokePlayRecorded, this,
             [this](const okj::QueueSong &song, const QString &historySinger, int plays, const QDateTime &playedAt) {
         if (song.dbSongId > 0)
@@ -1734,8 +1735,12 @@ void MainWindow::tableViewRotationClicked(const QModelIndex &index) {
 
     }
     if (index.column() == TableModelRotation::COL_REGULAR) {
-        if (!m_rotModel.getSinger(index.data(Qt::UserRole).toInt()).regular) {
-            QString name = index.sibling(index.row(), TableModelRotation::COL_NAME).data().toString();
+        const int singerId = index.data(Qt::UserRole).toInt();
+        const auto &singer = m_rotModel.getSinger(singerId);
+        if (!singer.isValid())
+            return;
+        if (!singer.regular) {
+            const auto name = singer.name;
             if (m_rotModel.historySingerExists(name)) {
                 auto answer = QMessageBox::question(this,
                                                     "A regular singer with this name already exists!",
@@ -1745,10 +1750,11 @@ void MainWindow::tableViewRotationClicked(const QModelIndex &index) {
                                                             QMessageBox::Yes | QMessageBox::Cancel),
                                                     QMessageBox::Cancel
                 );
-                if (answer == QMessageBox::Yes)
-                    m_rotModel.singerMakeRegular(m_rotModel.getSingerByName(name).id);
+                if (answer == QMessageBox::Yes && m_rotModel.getSinger(singerId).isValid() &&
+                    m_rotModel.getSinger(singerId).name == name)
+                    m_rotModel.singerMakeRegular(singerId);
             } else
-                m_rotModel.singerMakeRegular(index.data(Qt::UserRole).toInt());
+                m_rotModel.singerMakeRegular(singerId);
         } else {
             QMessageBox msgBox(this);
             msgBox.setText("Are you sure you want to disable regular tracking for this singer?");
@@ -1758,7 +1764,7 @@ void MainWindow::tableViewRotationClicked(const QModelIndex &index) {
             msgBox.addButton(QMessageBox::Cancel);
             msgBox.exec();
             if (msgBox.clickedButton() == yesButton) {
-                m_rotModel.singerDisableRegularTracking(index.data(Qt::UserRole).toInt());
+                m_rotModel.singerDisableRegularTracking(singerId);
             }
         }
     }

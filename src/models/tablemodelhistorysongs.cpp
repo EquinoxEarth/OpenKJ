@@ -1,6 +1,7 @@
 
 
 #include "tablemodelhistorysongs.h"
+#include "historysingerlookup.h"
 #include <QApplication>
 #include <QDateTime>
 #include <QFileInfo>
@@ -249,15 +250,15 @@ bool TableModelHistorySongs::songExists(const int historySingerId, const QString
 }
 
 int TableModelHistorySongs::getSingerId(const QString &name) const {
-    int retVal = -1;
+    if (name.isEmpty())
+        return -1;
     QSqlQuery query;
-    query.prepare("SELECT id FROM historySingers WHERE name = :name LIMIT 1");
-    query.bindValue(":name", name);
-    query.exec();
-    if (query.next()) {
-        retVal = query.value(0).toInt();
+    try {
+        return okj::findHistorySingerId(query, name);
+    } catch (const std::runtime_error &error) {
+        m_logger->error("{} Could not load saved singer: {}", m_loggingPrefix, error.what());
+        return -1;
     }
-    return retVal;
 }
 
 std::vector<okj::HistorySong> TableModelHistorySongs::getSingerSongs(const int historySingerId) {

@@ -2,12 +2,20 @@
 #include "dlgregularsingers.h"
 
 #include <QAbstractButton>
+#include <QApplication>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QInputDialog>
+#include <QListWidget>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QSet>
 #include <QSignalSpy>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
+#include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -28,6 +36,23 @@ class RegularHistoryEditTest : public QObject
         return query.next() ? query.value(0) : QVariant{};
     }
 
+    static QList<int> visibleSingerIds(const TableModelHistorySingers &model)
+    {
+        QList<int> ids;
+        for (int row = 0; row < model.rowCount({}); ++row)
+            ids.append(model.index(row, 0).data().toInt());
+        return ids;
+    }
+
+    static int venueId(const TableModelHistorySingers &model, const QString &name)
+    {
+        for (const auto &venue : model.venues()) {
+            if (venue.name == name)
+                return venue.id;
+        }
+        return 0;
+    }
+
 private slots:
     void initTestCase()
     {
@@ -41,6 +66,8 @@ private slots:
 
     void init()
     {
+        queryValue("DELETE FROM regularVenueSingers");
+        queryValue("DELETE FROM regularVenues");
         queryValue("DELETE FROM historySongs");
         queryValue("DELETE FROM historySingers");
         queryValue("DELETE FROM rotationSingers");
@@ -141,6 +168,259 @@ private slots:
         QCOMPARE(queryValue("SELECT name FROM rotationSingers WHERE singerid=1").toString(), QString("Alice"));
         QCOMPARE(queryValue("SELECT count(*) FROM historySongs WHERE historySinger=11").toInt(), 1);
         QCOMPARE(modified.size(), 1);
+    }
+
+    void multipleVenuesKeepOneHistoryAndCombineWithSearch()
+    {
+        TableModelHistorySingers model;
+        model.setVenueFilter(-1);
+        QCOMPARE(visibleSingerIds(model), (QList<int>{11, 12}));
+        const auto ada = model.getSinger(11);
+        const auto riley = model.getSinger(12);
+        QCOMPARE(ada.songCount, 1);
+        QCOMPARE(riley.songCount, 1);
+        QVERIFY(model.singerVenueIds(11).isEmpty());
+        QVERIFY(model.singerVenueIds(12).isEmpty());
+
+        QVERIFY(model.saveVenue("North Room").isEmpty());
+        QVERIFY(model.saveVenue("South Room").isEmpty());
+        const int north = venueId(model, "North Room");
+        const int south = venueId(model, "South Room");
+        QVERIFY(north > 0 && south > 0 && north != south);
+        QVERIFY(model.setSingerVenues(ada, {north, south}).isEmpty());
+        QVERIFY(model.setSingerVenues(riley, {south}).isEmpty());
+        QVERIFY(visibleSingerIds(model).isEmpty());
+
+        model.setVenueFilter(north);
+        QCOMPARE(visibleSingerIds(model), QList<int>{11});
+        QCOMPARE(model.getSinger(11).songCount, 1);
+        model.setVenueFilter(south);
+        QCOMPARE(visibleSingerIds(model), (QList<int>{11, 12}));
+        QCOMPARE(model.getSinger(11).songCount, 1);
+        model.filter("Ada");
+        QCOMPARE(visibleSingerIds(model), QList<int>{11});
+        model.setVenueFilter(north);
+        QCOMPARE(visibleSingerIds(model), QList<int>{11});
+
+        // Keep the North filter active while removing that assignment.
+        QVERIFY(model.setSingerVenues(ada, {south}).isEmpty());
+        QVERIFY(visibleSingerIds(model).isEmpty());
+        model.setVenueFilter(south);
+        QCOMPARE(visibleSingerIds(model), QList<int>{11});
+        model.filter("");
+        QCOMPARE(visibleSingerIds(model), (QList<int>{11, 12}));
+        model.setVenueFilter(0);
+        QCOMPARE(visibleSingerIds(model), (QList<int>{11, 12}));
+
+        database.close();
+        QVERIFY2(database.open(), qPrintable(database.lastError().text()));
+        TableModelHistorySingers reopened;
+        QCOMPARE(reopened.singerVenueIds(11), QList<int>{south});
+        QCOMPARE(reopened.singerVenueIds(12), QList<int>{south});
+        QCOMPARE(queryValue("SELECT COUNT(*) FROM historySingers").toInt(), 2);
+        QCOMPARE(queryValue("SELECT COUNT(*) FROM historySongs").toInt(), 2);
+        QCOMPARE(queryValue("SELECT filepath FROM historySongs WHERE historySinger=11").toString(),
+                 QString("/ada.zip"));
+    }
+
+    void renameAndDeleteVenuesPreserveSharedHistory()
+    {
+        TableModelHistorySingers model;
+        model.loadSingers();
+        QVERIFY(model.saveVenue("Café").isEmpty());
+        QVERIFY(!model.saveVenue("CAFÉ").isEmpty());
+        QVERIFY(!model.saveVenue("   ").isEmpty());
+        QVERIFY(model.saveVenue("Hall").isEmpty());
+        QCOMPARE(model.venues().size(), 2);
+        const int cafe = venueId(model, "Café");
+        const int hall = venueId(model, "Hall");
+        QVERIFY(cafe > 0 && hall > 0);
+
+        QVERIFY(model.setSingerVenues(model.getSinger(11), {cafe, hall}).isEmpty());
+        QVERIFY(model.setSingerVenues(model.getSinger(12), {cafe}).isEmpty());
+        QVERIFY(!model.saveVenue("hall", cafe).isEmpty());
+        QVERIFY(model.saveVenue("Café Lounge", cafe).isEmpty());
+        QCOMPARE(venueId(model, "Café Lounge"), cafe);
+        const auto beforeDelete = model.singerVenueIds(11);
+        QCOMPARE(QSet<int>(beforeDelete.begin(), beforeDelete.end()), (QSet<int>{cafe, hall}));
+
+        QVERIFY(model.deleteVenue(cafe).isEmpty());
+        QCOMPARE(model.singerVenueIds(11), QList<int>{hall});
+        QVERIFY(model.singerVenueIds(12).isEmpty());
+        model.setVenueFilter(-1);
+        QCOMPARE(visibleSingerIds(model), QList<int>{12});
+        QCOMPARE(model.getSinger(12).songCount, 1);
+        QCOMPARE(queryValue("SELECT COUNT(*) FROM historySongs").toInt(), 2);
+
+        model.setVenueFilter(hall);
+        QVERIFY(model.deleteHistory(model.getSinger(11)).isEmpty());
+        QCOMPARE(queryValue("SELECT COUNT(*) FROM regularVenueSingers WHERE singerId=11").toInt(), 0);
+        QCOMPARE(queryValue("SELECT COUNT(*) FROM historySongs WHERE historySinger=12").toInt(), 1);
+        QCOMPARE(venueId(model, "Hall"), hall);
+        QVERIFY(visibleSingerIds(model).isEmpty());
+    }
+
+    void failedVenueAssignmentLeavesPreviousMembershipsIntact()
+    {
+        TableModelHistorySingers model;
+        model.loadSingers();
+        QVERIFY(model.saveVenue("North").isEmpty());
+        QVERIFY(model.saveVenue("South").isEmpty());
+        const int north = venueId(model, "North");
+        const int south = venueId(model, "South");
+        const auto singer = model.getSinger(11);
+        QVERIFY(model.setSingerVenues(singer, {north}).isEmpty());
+
+        model.setVenueFilter(north);
+        queryValue("CREATE TEMP TRIGGER fail_venue_link BEFORE INSERT ON regularVenueSingers "
+                   "WHEN NEW.singerId = 11 BEGIN SELECT RAISE(ABORT, 'injected venue assignment failure'); END");
+        const auto error = model.setSingerVenues(singer, {south});
+        queryValue("DROP TRIGGER fail_venue_link");
+        QVERIFY(error.contains("injected venue assignment failure"));
+        QCOMPARE(model.singerVenueIds(11), QList<int>{north});
+        QCOMPARE(visibleSingerIds(model), QList<int>{11});
+        QVERIFY(!model.setSingerVenues(singer, {south, 99999}).isEmpty());
+        QCOMPARE(model.singerVenueIds(11), QList<int>{north});
+        QVERIFY(model.setSingerVenues(singer, {}).isEmpty());
+        QVERIFY(model.singerVenueIds(11).isEmpty());
+        QVERIFY(visibleSingerIds(model).isEmpty());
+        QCOMPARE(queryValue("SELECT COUNT(*) FROM historySongs WHERE historySinger=11").toInt(), 1);
+    }
+
+    void venueControlsApplyAssignmentsAndRefreshTheList()
+    {
+        TableModelRotation rotation;
+        DlgRegularSingers dialog(&rotation);
+        auto &model = dialog.historySingersModel();
+        QVERIFY(model.saveVenue("North").isEmpty());
+        QVERIFY(model.saveVenue("South").isEmpty());
+        const int north = venueId(model, "North");
+        const int south = venueId(model, "South");
+        dialog.regularsChanged();
+        dialog.show();
+        auto *table = dialog.findChild<QTableView *>("tableViewRegulars");
+        auto *filter = dialog.findChild<QComboBox *>("comboBoxVenueFilter");
+        auto *edit = dialog.findChild<QPushButton *>("btnSingerVenues");
+        QVERIFY(table && filter && edit);
+
+        const auto assign = [&](const QSet<int> &selected, const QSet<int> &expectedBefore) {
+            bool visited = false;
+            QSet<int> checkedBefore;
+            QTimer clickTimer;
+            clickTimer.setSingleShot(true);
+            connect(&clickTimer, &QTimer::timeout, &dialog, [&] {
+                auto *assignment = dialog.findChild<QDialog *>("singerVenuesDialog");
+                if (!assignment) {
+                    if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                        modal->reject();
+                    return;
+                }
+                auto *list = assignment->findChild<QListWidget *>("singerVenueList");
+                auto *buttons = assignment->findChild<QDialogButtonBox *>();
+                auto *save = buttons ? buttons->button(QDialogButtonBox::Save) : nullptr;
+                if (!list || !save) {
+                    assignment->reject();
+                    return;
+                }
+                for (int row = 0; row < list->count(); ++row) {
+                    auto *item = list->item(row);
+                    const int id = item->data(Qt::UserRole).toInt();
+                    if (item->checkState() == Qt::Checked)
+                        checkedBefore.insert(id);
+                    item->setCheckState(selected.contains(id) ? Qt::Checked : Qt::Unchecked);
+                }
+                visited = save->isEnabled();
+                if (visited)
+                    save->click();
+                else
+                    assignment->reject();
+            });
+            clickTimer.start(0);
+            edit->click();
+            QVERIFY(visited);
+            QCOMPARE(checkedBefore, expectedBefore);
+        };
+
+        filter->setCurrentIndex(filter->findData(0));
+        QCOMPARE(visibleSingerIds(model), (QList<int>{11, 12}));
+        table->selectRow(0);
+        QVERIFY(edit->isEnabled());
+        assign({north, south}, {});
+        filter->setCurrentIndex(filter->findData(north));
+        QCOMPARE(visibleSingerIds(model), QList<int>{11});
+        table->selectRow(0);
+        QVERIFY(edit->isEnabled());
+        assign({south}, {north, south});
+        QVERIFY(visibleSingerIds(model).isEmpty());
+
+        filter->setCurrentIndex(filter->findData(south));
+        QCOMPARE(visibleSingerIds(model), QList<int>{11});
+        QCOMPARE(model.singerVenueIds(11), QList<int>{south});
+        filter->setCurrentIndex(filter->findData(-1));
+        QCOMPARE(visibleSingerIds(model), QList<int>{12});
+    }
+
+    void manageVenuesCreatesAFilterOptionAndRestoresFocus()
+    {
+        TableModelRotation rotation;
+        QWidget mainWindow;
+        mainWindow.show();
+        DlgRegularSingers dialog(&rotation, &mainWindow);
+        dialog.regularsChanged();
+        dialog.show();
+        auto *manageButton = dialog.findChild<QPushButton *>("btnManageVenues");
+        auto *filter = dialog.findChild<QComboBox *>("comboBoxVenueFilter");
+        QVERIFY(manageButton && filter && manageButton->isEnabled());
+        const QString newName = "Friday Hall";
+        bool acceptedName = false;
+        bool listed = false;
+
+        QTimer manageTimer;
+        manageTimer.setSingleShot(true);
+        connect(&manageTimer, &QTimer::timeout, &dialog, [&] {
+            auto *manager = dialog.findChild<QDialog *>("manageVenuesDialog");
+            if (!manager) {
+                if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                    modal->reject();
+                return;
+            }
+            auto *add = manager->findChild<QPushButton *>("btnAddVenue");
+            auto *list = manager->findChild<QListWidget *>("managedVenueList");
+            if (!add || !list || !add->isEnabled()) {
+                manager->reject();
+                return;
+            }
+
+            QTimer nameTimer;
+            nameTimer.setSingleShot(true);
+            connect(&nameTimer, &QTimer::timeout, manager, [&] {
+                auto *nameDialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+                if (!nameDialog) {
+                    if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                        modal->reject();
+                    return;
+                }
+                nameDialog->setTextValue(newName);
+                acceptedName = true;
+                nameDialog->accept();
+            });
+            nameTimer.start(0);
+            add->click();
+            listed = !list->findItems(newName, Qt::MatchExactly).isEmpty();
+            manager->reject();
+            mainWindow.activateWindow();
+        });
+        manageTimer.start(0);
+        manageButton->click();
+
+        QVERIFY(acceptedName && listed);
+        const int id = venueId(dialog.historySingersModel(), newName);
+        QVERIFY(id > 0);
+        const int index = filter->findData(id);
+        QVERIFY(index >= 0);
+        QCOMPARE(filter->itemText(index), newName);
+        QTRY_COMPARE(QApplication::activeWindow(), static_cast<QWidget *>(&dialog));
+        QCOMPARE(dialog.focusWidget(), static_cast<QWidget *>(manageButton));
     }
 };
 

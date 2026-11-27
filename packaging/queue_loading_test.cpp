@@ -80,6 +80,10 @@ private slots:
              "duration INT, path TEXT, filename TEXT, searchstring TEXT, plays INT, lastplay TEXT)");
         exec("CREATE TABLE queuesongs (qsongid INTEGER PRIMARY KEY, singer INT, song INT, "
              "artist INT, title INT, discid INT, path INT, keychg INT, played INT, position INT)");
+        exec("CREATE TABLE historySingers (id INTEGER PRIMARY KEY, name TEXT UNIQUE)");
+        exec("CREATE TABLE historySongs (historySinger INT, filepath TEXT, artist TEXT, title TEXT, "
+             "songid TEXT, keychange INT, plays INT, lastplay TEXT)");
+        exec("CREATE TABLE regularVenueSingers (venueId INT, singerId INT)");
         exec("INSERT INTO rotationsingers (singerid, name, position, regular, regularid, addts) VALUES (1, 'A', 0, 0, -1, ''), "
              "(2, 'B', 1, 0, -1, ''), (3, 'Empty', 2, 0, -1, '')");
         exec("INSERT INTO dbsongs VALUES (1, 'Artist A', 'Song A', 'A', 1000, '/a', 'a', 'a', 0, ''), "
@@ -466,11 +470,83 @@ private slots:
         QCOMPARE(value("SELECT COUNT(*) FROM queuesongs WHERE qsongid = 22").toInt(), 1);
     }
 
+    void regularTrackingSavesAnEmptySingerAndKeepsTheSavedIdentity()
+    {
+        QSignalSpy saved(worker.get(), &DatabaseWorker::regularSingerSaved);
+        QSignalSpy errors(worker.get(), &DatabaseWorker::errorOccurred);
+        connect(worker.get(), &DatabaseWorker::regularSingerSaved, this, [&] {
+            QVERIFY(value("SELECT COUNT(*) FROM historySingers").toInt() > 0);
+        });
+        worker->setSingerRegular(3, true);
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(value("SELECT regular FROM rotationSingers WHERE singerid = 3").toInt(), 1);
+        const int emptyId = value("SELECT id FROM historySingers WHERE name = 'Empty'").toInt();
+        QVERIFY(emptyId > 0);
+        QCOMPARE(value("SELECT COUNT(*) FROM historySongs").toInt(), 0);
+        worker->setSingerRegular(3, false);
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(value("SELECT regular FROM rotationSingers WHERE singerid = 3").toInt(), 0);
+        QCOMPARE(value("SELECT id FROM historySingers WHERE name = 'Empty'").toInt(), emptyId);
+
+        exec("INSERT INTO historySingers (id, name) VALUES (77, 'a')");
+        exec("INSERT INTO regularVenueSingers VALUES (12, 77)");
+        worker->setSingerRegular(1, true);
+        QCOMPARE(saved.size(), 2);
+        QCOMPARE(value("SELECT regular FROM rotationSingers WHERE singerid = 1").toInt(), 1);
+        QCOMPARE(value("SELECT COUNT(*) FROM historySingers").toInt(), 2);
+        const okj::QueueSong song{.id = 11, .singerId = 1, .dbSongId = 1, .keyChange = -2,
+                                 .artist = "Artist A", .title = "Song A", .songId = "A", .path = "/a"};
+        worker->recordKaraokePlay(song, "A", QDateTime::currentDateTime());
+        QCOMPARE(value("SELECT historySinger FROM historySongs WHERE filepath = '/a'").toInt(), 77);
+        worker->setSingerRegular(1, false);
+        QCOMPARE(saved.size(), 2);
+        QCOMPARE(value("SELECT singerId FROM regularVenueSingers WHERE venueId = 12").toInt(), 77);
+        QCOMPARE(value("SELECT COUNT(*) FROM historySongs WHERE historySinger = 77").toInt(), 1);
+        QCOMPARE(errors.size(), 0);
+    }
+
+    void automaticHistoryKeepsAmbiguousLegacyNamesSeparate()
+    {
+        exec("INSERT INTO historySingers (id, name) VALUES (77, 'ada'), (78, 'ADA')");
+        QSignalSpy recorded(worker.get(), &DatabaseWorker::karaokePlayRecorded);
+        const okj::QueueSong song{.id = 11, .singerId = 1, .dbSongId = 1, .artist = "Artist A",
+                                 .title = "Song A", .songId = "A", .path = "/a"};
+        worker->recordKaraokePlay(song, "Ada", QDateTime::currentDateTime());
+        QCOMPARE(recorded.size(), 1);
+        QCOMPARE(value("SELECT COUNT(*) FROM historySingers").toInt(), 3);
+        QCOMPARE(value("SELECT name FROM historySingers JOIN historySongs ON historySinger = historySingers.id").toString(),
+                 QString("Ada"));
+        QCOMPARE(value("SELECT played FROM queueSongs WHERE qsongid = 11").toInt(), 1);
+    }
+
+    void regularEnrollmentSharesTheRotationTransaction()
+    {
+        QSignalSpy saved(worker.get(), &DatabaseWorker::regularSingerSaved);
+        QSignalSpy errors(worker.get(), &DatabaseWorker::errorOccurred);
+        exec("CREATE TRIGGER fail_regular BEFORE INSERT ON historySingers "
+             "BEGIN SELECT RAISE(ABORT, 'injected enrollment failure'); END");
+        worker->setSingerRegular(3, true);
+        worker->addSinger("No songs", 0, true);
+        QVERIFY(!worker->addSingerWithSong("With a song", 0, 1, 0, true));
+        QCOMPARE(errors.size(), 3);
+        QCOMPARE(saved.size(), 0);
+        QCOMPARE(value("SELECT regular FROM rotationSingers WHERE singerid = 3").toInt(), 0);
+        QCOMPARE(value("SELECT COUNT(*) FROM rotationSingers").toInt(), 3);
+        QCOMPARE(value("SELECT COUNT(*) FROM queueSongs").toInt(), 3);
+        QCOMPARE(value("SELECT COUNT(*) FROM historySingers").toInt(), 0);
+
+        exec("DROP TRIGGER fail_regular");
+        worker->addSinger("No songs", 0, true);
+        QVERIFY(worker->addSingerWithSong("With a song", 0, 1, 0, true));
+        QCOMPARE(saved.size(), 2);
+        QCOMPARE(value("SELECT COUNT(*) FROM rotationSingers WHERE regular = 1").toInt(), 2);
+        QCOMPARE(value("SELECT COUNT(*) FROM historySingers").toInt(), 2);
+        QCOMPARE(value("SELECT COUNT(*) FROM queueSongs").toInt(), 4);
+        QCOMPARE(value("SELECT COUNT(*) FROM historySongs").toInt(), 0);
+    }
+
     void karaokePlayCommitsAllWritesOrNone()
     {
-        exec("CREATE TABLE historySingers (id INTEGER PRIMARY KEY, name TEXT UNIQUE)");
-        exec("CREATE TABLE historySongs (historySinger INT, filepath TEXT, artist TEXT, title TEXT, "
-             "songid TEXT, keychange INT, plays INT, lastplay TEXT)");
         exec("CREATE TRIGGER fail_played BEFORE UPDATE OF played ON queuesongs "
              "BEGIN SELECT RAISE(ABORT, 'injected play failure'); END");
         QSignalSpy saved(worker.get(), &DatabaseWorker::karaokePlayRecorded);

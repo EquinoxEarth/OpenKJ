@@ -112,6 +112,8 @@ private slots:
         exec("INSERT INTO queueSongs (singer, song) VALUES (1, 1)");
         exec("INSERT INTO historySingers (id, name) VALUES (1, 'Singer')");
         exec("INSERT INTO historySongs (historySinger, filepath) VALUES (1, '/music/song.zip')");
+        exec("INSERT INTO regularVenues (id, name) VALUES (1, 'Club')");
+        exec("INSERT INTO regularVenueSingers (venueId, singerId) VALUES (1, 1)");
         exec("INSERT INTO sourceDirs (path) VALUES ('/music')");
         exec("INSERT INTO bmplaylists (title) VALUES ('Break')");
         exec("CREATE TRIGGER block_clear BEFORE DELETE ON dbSongs "
@@ -144,7 +146,8 @@ private slots:
         QVERIFY(okj::trackGainCacheGeneration() != generation);
         for (const auto &table : cleared)
             QCOMPARE(value("SELECT COUNT(*) FROM " + table).toInt(), 0);
-        for (const auto &table : {"historySingers", "historySongs", "sourceDirs", "bmplaylists"})
+        for (const auto &table : {"historySingers", "historySongs", "regularVenues", "regularVenueSingers",
+                                  "sourceDirs", "bmplaylists"})
             QCOMPARE(value(QString("SELECT COUNT(*) FROM ") + table).toInt(), 1);
     }
 
@@ -182,17 +185,44 @@ private slots:
         exec("PRAGMA user_version = 107");
         exec("INSERT INTO queueSongs (singer, song, played, position) VALUES (4, 7, 0, 2)");
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 109);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 110);
         QCOMPARE(value("SELECT song FROM queueSongs WHERE singer = 4").toInt(), 7);
         QCOMPARE(value("SELECT COUNT(*) FROM pragma_index_info('idx_queue_singer_played_position') "
                        "WHERE (seqno = 0 AND name = 'singer') OR (seqno = 1 AND name = 'played') "
                        "OR (seqno = 2 AND name = 'position')").toInt(), 3);
     }
 
+    void upgradesVersion109WithHistoryPreserved()
+    {
+        migrate();
+        exec("DROP TABLE regularVenueSingers");
+        exec("DROP TABLE regularVenues");
+        exec("PRAGMA user_version = 109");
+        exec("INSERT INTO historySingers (id, name) VALUES (42, 'Existing Singer')");
+        exec("INSERT INTO historySongs (historySinger, filepath, keychange, plays) "
+             "VALUES (42, '/library/song.zip', -4, 12)");
+
+        migrate();
+        QCOMPARE(value("PRAGMA user_version").toInt(), 110);
+        QCOMPARE(value("SELECT name FROM historySingers WHERE id = 42").toString(), QString("Existing Singer"));
+        QCOMPARE(value("SELECT keychange FROM historySongs WHERE historySinger = 42").toInt(), -4);
+        QCOMPARE(value("SELECT plays FROM historySongs WHERE historySinger = 42").toInt(), 12);
+        QCOMPARE(value("SELECT COUNT(*) FROM regularVenues").toInt(), 0);
+        QCOMPARE(value("SELECT COUNT(*) FROM regularVenueSingers").toInt(), 0);
+        QCOMPARE(value("SELECT COUNT(*) FROM pragma_index_info('idx_regularVenueSingers_singer') "
+                       "WHERE seqno = 0 AND name = 'singerId'").toInt(), 1);
+
+        exec("INSERT INTO regularVenues (id, name) VALUES (1, 'First'), (2, 'Second')");
+        exec("INSERT INTO regularVenueSingers (venueId, singerId) VALUES (1, 42), (2, 42)");
+        migrate();
+        QCOMPARE(value("SELECT COUNT(*) FROM regularVenueSingers WHERE singerId = 42").toInt(), 2);
+        QCOMPARE(value("SELECT COUNT(*) FROM historySongs WHERE historySinger = 42").toInt(), 1);
+    }
+
     void freshDatabase()
     {
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 109);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 110);
         QCOMPARE(value("PRAGMA synchronous").toInt(), 2);
         exec("INSERT INTO dbsongs (path, searchstring) VALUES ('/library/song.zip', 'search')");
         QCOMPARE(value("SELECT plays FROM dbsongs").toInt(), 0);
@@ -205,7 +235,7 @@ private slots:
     {
         createLegacyDatabase();
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 109);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 110);
         QCOMPARE(value("SELECT searchstring FROM dbsongs WHERE songid = 1").toString(),
                  QString("song.zip Artist Title DISC-1"));
         QCOMPARE(value("SELECT count(*) FROM historySingers").toInt(), 1);
@@ -244,7 +274,7 @@ private slots:
 
         exec("DROP TRIGGER fail_history");
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 109);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 110);
         QCOMPARE(value("SELECT count(*) FROM historySongs").toInt(), 2);
         QCOMPARE(value("SELECT plays FROM historySongs WHERE songid = 'DISC-1'").toInt(), 2);
     }
@@ -257,7 +287,7 @@ private slots:
         exec("DELETE FROM historySongs WHERE songid = 'DISC-2'");
         exec("PRAGMA user_version = 105");
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 109);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 110);
         QCOMPARE(value("SELECT count(*) FROM historySingers").toInt(), 1);
         QCOMPARE(value("SELECT count(*) FROM historySongs").toInt(), 2);
         QCOMPARE(value("SELECT plays FROM historySongs WHERE songid = 'DISC-1'").toInt(), 12);
@@ -279,7 +309,7 @@ private slots:
         m_database.close();
         const auto error = okj::openAndMigrateDatabase(m_database, m_path);
         QVERIFY2(error.contains("historySongs"), qPrintable(error));
-        QCOMPARE(value("PRAGMA user_version").toInt(), 109);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 110);
     }
 };
 

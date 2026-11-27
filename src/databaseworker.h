@@ -48,6 +48,7 @@ signals:
     void rotationLoaded(const QList<okj::RotationSinger> &singers);
     void queueLoaded(int singerId, quint64 requestId, const QList<okj::QueueSong> &songs);
     void singerAdded(int singerId, const QString &name, int positionHint);
+    void regularSingerSaved();
     void rotationUpdated();
     void singerPauseFinished(int singerId);
     void queueUpdated(int singerId);

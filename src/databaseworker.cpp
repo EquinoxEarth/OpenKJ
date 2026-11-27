@@ -1,4 +1,5 @@
 #include "databaseworker.h"
+#include "historysingerlookup.h"
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QSqlRecord>
@@ -39,6 +40,21 @@ Records records(QSqlDatabase &db, const QString &sql)
 void require(bool condition, const char *message)
 {
     if (!condition) throw std::runtime_error(message);
+}
+
+int ensureHistorySinger(QSqlQuery &query, const QString &name, bool requireUniqueMatch = true)
+{
+    const int existing = okj::findHistorySingerId(query, name, requireUniqueMatch);
+    if (existing >= 0)
+        return existing;
+
+    if (!query.prepare("INSERT INTO historySingers (name) VALUES (?)"))
+        throw std::runtime_error(query.lastError().text().toStdString());
+    query.addBindValue(name);
+    execute(query);
+    const int id = query.lastInsertId().toInt();
+    require(id > 0, "Could not save the regular singer.");
+    return id;
 }
 }
 
@@ -206,9 +222,12 @@ void DatabaseWorker::addSinger(const QString &name, int positionHint, bool makeR
         query.bindValue(":addts", curTs);
         execute(query);
         singerId = query.lastInsertId().toInt();
-    
+        if (makeRegular)
+            ensureHistorySinger(query, name);
     })) return;
     emit singerAdded(singerId, name, positionHint);
+    if (makeRegular)
+        emit regularSingerSaved();
     loadRotation();
 }
 
@@ -241,8 +260,12 @@ bool DatabaseWorker::addSingerWithSong(const QString &name, int positionHint, in
         query.bindValue(":key", keyChange);
         execute(query);
         require(query.numRowsAffected() == 1, "The song is no longer in the karaoke library.");
+        if (makeRegular)
+            ensureHistorySinger(query, name);
     })) return false;
     emit singerAdded(singerId, name, positionHint);
+    if (makeRegular)
+        emit regularSingerSaved();
     emit queueUpdated(singerId);
     loadRotation();
     return true;
@@ -279,7 +302,21 @@ void DatabaseWorker::setSingerRegular(int singerId, bool isRegular)
         query.bindValue(":regular", isRegular);
         query.bindValue(":singerid", singerId);
         execute(query);
+        require(query.numRowsAffected() == 1, "The singer is no longer in the rotation.");
+
+        if (isRegular) {
+            if (!query.prepare("SELECT name FROM rotationSingers WHERE singerid = ?"))
+                throw std::runtime_error(query.lastError().text().toStdString());
+            query.addBindValue(singerId);
+            execute(query);
+            require(query.next(), "Could not read the singer's saved name.");
+            const auto name = query.value(0).toString();
+            query.finish();
+            ensureHistorySinger(query, name);
+        }
     })) return;
+    if (isRegular)
+        emit regularSingerSaved();
     loadRotation();
 }
 
@@ -426,13 +463,11 @@ void DatabaseWorker::recordKaraokePlay(const okj::QueueSong &song, const QString
         }
 
         if (!historySinger.isEmpty()) {
-            query.prepare("INSERT INTO historySingers (name) SELECT :name "
-                          "WHERE NOT EXISTS (SELECT 1 FROM historySingers WHERE name = :name)");
-            query.bindValue(":name", historySinger);
-            execute(query);
+            // For automatic history tracking, save the exact spelling if legacy names are ambiguous.
+            const int historySingerId = ensureHistorySinger(query, historySinger, false);
             query.prepare("UPDATE historySongs SET artist = :artist, title = :title, songid = :songid, "
                           "keychange = :key, plays = COALESCE(plays, 0) + 1, lastplay = :time "
-                          "WHERE filepath = :path AND historySinger = (SELECT id FROM historySingers WHERE name = :name)");
+                          "WHERE filepath = :path AND historySinger = :historySingerId");
             const auto bindHistory = [&] {
                 query.bindValue(":artist", song.artist);
                 query.bindValue(":title", song.title);
@@ -440,14 +475,13 @@ void DatabaseWorker::recordKaraokePlay(const okj::QueueSong &song, const QString
                 query.bindValue(":key", song.keyChange);
                 query.bindValue(":time", playedAt);
                 query.bindValue(":path", song.path);
-                query.bindValue(":name", historySinger);
+                query.bindValue(":historySingerId", historySingerId);
             };
             bindHistory();
             execute(query);
             if (query.numRowsAffected() == 0) {
                 query.prepare("INSERT INTO historySongs (historySinger, filepath, artist, title, songid, keychange, plays, lastplay) "
-                              "SELECT id, :path, :artist, :title, :songid, :key, 1, :time "
-                              "FROM historySingers WHERE name = :name");
+                              "VALUES (:historySingerId, :path, :artist, :title, :songid, :key, 1, :time)");
                 bindHistory();
                 execute(query);
                 require(query.numRowsAffected() == 1, "Could not save the singer's play history.");

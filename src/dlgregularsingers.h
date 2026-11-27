@@ -20,8 +20,15 @@ private:
     ItemDelegateHistorySingers m_historySingersDelegate{this};
     TableModelRotation *m_rotModel;
     Settings m_settings;
+    bool m_venuesLoaded = false;
+    int m_selectedSingerBeforeReload = -1;
+    [[nodiscard]] okj::HistorySinger selectedSinger() const;
+    void refreshVenueFilter();
+    void updateVenueAssignmentButton();
+    void editSingerVenues(const okj::HistorySinger &singer);
+    void restoreFocusAfterVenueDialog(QWidget *control);
     void renameHistorySinger(const okj::HistorySinger &singer);
-    void showHistoryEditError(const QString &error);
+    void showHistoryEditError(const QString &error, QWidget *parent = nullptr);
 
 public:
     explicit DlgRegularSingers(TableModelRotation *rotationModel, QWidget *parent = 0);
@@ -33,6 +40,8 @@ signals:
 
 private slots:
     void on_btnClose_clicked();
+    void on_btnManageVenues_clicked();
+    void on_btnSingerVenues_clicked();
     void on_tableViewRegulars_clicked(const QModelIndex &index);
     void on_tableViewRegulars_customContextMenuRequested(const QPoint &pos);
     void on_lineEditSearch_textChanged(const QString &arg1);

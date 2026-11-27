@@ -926,6 +926,16 @@ int Settings::lastSingerAddPositionType()
     return settings->value("lastSingerAddPositionType", 0).toInt();
 }
 
+int Settings::regularSingerVenueFilter() const
+{
+    return settings->value("regularSingerVenueFilter", 0).toInt();
+}
+
+void Settings::setRegularSingerVenueFilter(int venueId)
+{
+    settings->setValue("regularSingerVenueFilter", venueId);
+}
+
 void Settings::saveShortcutKeySequence(const QString &name, const QKeySequence &sequence)
 {
     settings->setValue("shortcutKeySequence-" + name, sequence);

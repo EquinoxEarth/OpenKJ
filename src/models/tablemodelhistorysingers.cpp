@@ -1,13 +1,14 @@
 #include "tablemodelhistorysingers.h"
 
-#include <QSize>
-#include <QSqlQuery>
-#include <QSqlDatabase>
-#include <QScopeGuard>
-#include <stdexcept>
-#include <QSqlError>
 #include <QPainter>
+#include <QScopeGuard>
+#include <QSet>
+#include <QSize>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QSvgRenderer>
+#include <stdexcept>
 
 
 TableModelHistorySingers::TableModelHistorySingers(QObject *parent)
@@ -80,41 +81,10 @@ QVariant TableModelHistorySingers::data(const QModelIndex &index, int role) cons
     return {};
 }
 
-int TableModelHistorySingers::getSongCount(const int historySingerId)
-{
-    QSqlQuery query;
-    query.prepare("SELECT COUNT(id) FROM historySongs WHERE historySinger = :historySinger");
-    query.bindValue(":historySinger", historySingerId);
-    query.exec();
-    if (query.next())
-        return query.value(0).toInt();
-    return 0;
-}
-
-void TableModelHistorySingers::loadSingers()
-{
-    beginResetModel();
-    m_singers.clear();
-    QSqlQuery query;
-    if (m_filterString == QString())
-        query.exec("SELECT id,name FROM historySingers ORDER BY name");
-    else
-    {
-        query.prepare("SELECT id,name FROM historySingers WHERE name LIKE :likestr ORDER BY name");
-        query.bindValue(":likestr", m_filterString);
-        query.exec();
-    }
-    while (query.next())
-    {
-        m_singers.emplace_back(okj::HistorySinger{query.value("id").toInt(),query.value("name").toString(),getSongCount(query.value("id").toInt())});
-    }
-    endResetModel();
-}
-
 namespace {
-void execute(QSqlQuery &query, const char *statement, const QVariantList &parameters = {})
+void execute(QSqlQuery &query, const QString &statement, const QVariantList &parameters = {})
 {
-    if (!query.prepare(QLatin1String(statement)))
+    if (!query.prepare(statement))
         throw std::runtime_error(query.lastError().text().toStdString());
     for (const auto &parameter : parameters)
         query.addBindValue(parameter);
@@ -140,12 +110,40 @@ bool nameInUse(QSqlQuery &query, const char *statement, int excludedId, const QS
 }
 }
 
-QString TableModelHistorySingers::editHistory(const okj::HistorySinger &singer,
-                                              const std::function<QString(QSqlQuery &)> &edit)
+void TableModelHistorySingers::loadSingers()
 {
-    if (singer.historySingerId <= 0)
-        return tr("This singer is no longer available. Refresh the list and try again.");
+    auto statement = QStringLiteral(
+        "SELECT h.id, h.name, (SELECT count(*) FROM historySongs WHERE historySinger = h.id) "
+        "FROM historySingers h WHERE h.name LIKE ?");
+    QVariantList parameters{m_filterString.isEmpty() ? QStringLiteral("%") : m_filterString};
+    if (m_venueFilter > 0) {
+        statement += QStringLiteral(" AND EXISTS (SELECT 1 FROM regularVenueSingers "
+                                    "WHERE singerId = h.id AND venueId = ?)");
+        parameters.append(m_venueFilter);
+    } else if (m_venueFilter == -1) {
+        statement += QStringLiteral(" AND NOT EXISTS (SELECT 1 FROM regularVenueSingers WHERE singerId = h.id)");
+    }
+    statement += QStringLiteral(" ORDER BY h.name");
 
+    std::vector<okj::HistorySinger> singers;
+    try {
+        QSqlQuery query;
+        execute(query, statement, parameters);
+        while (query.next())
+            singers.push_back({query.value(0).toInt(), query.value(1).toString(), query.value(2).toInt()});
+        if (query.lastError().isValid())
+            throw std::runtime_error(query.lastError().text().toStdString());
+    } catch (const std::runtime_error &error) {
+        m_logger->error("{} Unable to load regular singers: {}", m_loggingPrefix, error.what());
+    }
+
+    beginResetModel();
+    m_singers = std::move(singers);
+    endResetModel();
+}
+
+QString TableModelHistorySingers::writeRegularData(const std::function<QString(QSqlQuery &)> &write)
+{
     auto database = QSqlDatabase::database();
     try {
         QSqlQuery begin(database);
@@ -154,10 +152,32 @@ QString TableModelHistorySingers::editHistory(const okj::HistorySinger &singer,
             throw std::runtime_error(begin.lastError().text().toStdString());
         auto rollback = qScopeGuard([&] {
             if (!database.rollback())
-                qWarning() << "History edit rollback failed:" << database.lastError().text();
+                qWarning() << "Regular singer edit rollback failed:" << database.lastError().text();
         });
 
         QSqlQuery query(database);
+        const auto error = write(query);
+        if (!error.isEmpty())
+            return error;
+        query.finish();
+        if (!database.commit())
+            throw std::runtime_error(database.lastError().text().toStdString());
+        rollback.dismiss();
+    } catch (const std::runtime_error &error) {
+        m_logger->error("{} Edit failed: {}", m_loggingPrefix, error.what());
+        return tr("The database could not save the change. %1").arg(QString::fromUtf8(error.what()));
+    }
+    return {};
+}
+
+QString TableModelHistorySingers::editHistory(const okj::HistorySinger &singer,
+                                             const std::function<QString(QSqlQuery &)> &edit,
+                                             bool historyChanged)
+{
+    if (singer.historySingerId <= 0)
+        return tr("This singer is no longer available. Refresh the list and try again.");
+
+    const auto error = writeRegularData([&](QSqlQuery &query) {
         execute(query, "SELECT name FROM historySingers WHERE id = ?", {singer.historySingerId});
         const bool found = query.next();
         if (query.lastError().isValid())
@@ -165,32 +185,147 @@ QString TableModelHistorySingers::editHistory(const okj::HistorySinger &singer,
         if (!found || query.value(0).toString() != singer.name)
             return tr("This singer changed while the edit was open. Refresh the list and try again.");
         query.finish();
-
-        const auto error = edit(query);
-        if (!error.isEmpty())
-            return error;
-        if (!database.commit())
-            throw std::runtime_error(database.lastError().text().toStdString());
-        rollback.dismiss();
-    } catch (const std::runtime_error &error) {
-        m_logger->error("{} History edit failed: {}", m_loggingPrefix, error.what());
-        return tr("The database could not save the history edit. %1").arg(QString::fromUtf8(error.what()));
-    }
+        return edit(query);
+    });
+    if (!error.isEmpty())
+        return error;
 
     loadSingers();
-    emit historySingersModified();
+    if (historyChanged)
+        emit historySingersModified();
     return {};
 }
 
 QString TableModelHistorySingers::deleteHistory(const okj::HistorySinger &singer)
 {
     return editHistory(singer, [&](QSqlQuery &query) {
+        execute(query, "DELETE FROM regularVenueSingers WHERE singerId = ?", {singer.historySingerId});
         execute(query, "DELETE FROM historySongs WHERE historySinger = ?", {singer.historySingerId});
         execute(query, "DELETE FROM historySingers WHERE id = ?", {singer.historySingerId});
         if (query.numRowsAffected() != 1)
             return tr("The singer could not be deleted.");
         return QString{};
     });
+}
+
+QList<TableModelHistorySingers::Venue> TableModelHistorySingers::venues(QString *error) const
+{
+    if (error)
+        error->clear();
+    QList<Venue> result;
+    try {
+        QSqlQuery query;
+        execute(query, "SELECT id, name FROM regularVenues ORDER BY name COLLATE NOCASE, id");
+        while (query.next())
+            result.append(Venue{query.value(0).toInt(), query.value(1).toString()});
+        if (query.lastError().isValid())
+            throw std::runtime_error(query.lastError().text().toStdString());
+    } catch (const std::runtime_error &failure) {
+        if (error)
+            *error = tr("The venues could not be loaded. %1").arg(QString::fromUtf8(failure.what()));
+        return {};
+    }
+    return result;
+}
+
+QList<int> TableModelHistorySingers::singerVenueIds(int singerId, QString *error) const
+{
+    if (error)
+        error->clear();
+    QList<int> result;
+    try {
+        QSqlQuery query;
+        execute(query, "SELECT venueId FROM regularVenueSingers WHERE singerId = ? ORDER BY venueId", {singerId});
+        while (query.next())
+            result.append(query.value(0).toInt());
+        if (query.lastError().isValid())
+            throw std::runtime_error(query.lastError().text().toStdString());
+    } catch (const std::runtime_error &failure) {
+        if (error)
+            *error = tr("The singer's venues could not be loaded. %1").arg(QString::fromUtf8(failure.what()));
+        return {};
+    }
+    return result;
+}
+
+QString TableModelHistorySingers::saveVenue(const QString &name, int venueId)
+{
+    const auto trimmedName = name.trimmed();
+    if (trimmedName.isEmpty())
+        return tr("Enter a name for the venue.");
+    if (venueId < 0)
+        return tr("This venue is no longer available.");
+
+    const auto error = writeRegularData([&](QSqlQuery &query) {
+        if (nameInUse(query, "SELECT name FROM regularVenues WHERE id <> ?", venueId, trimmedName))
+            return tr("A venue named %1 already exists. Choose a unique name.").arg(trimmedName);
+        if (venueId == 0) {
+            execute(query, "INSERT INTO regularVenues (name) VALUES (?)", {trimmedName});
+        } else {
+            execute(query, "UPDATE regularVenues SET name = ? WHERE id = ?", {trimmedName, venueId});
+            if (query.numRowsAffected() != 1)
+                return tr("This venue is no longer available.");
+        }
+        return QString{};
+    });
+    if (error.isEmpty())
+        emit venuesChanged();
+    return error;
+}
+
+QString TableModelHistorySingers::deleteVenue(int venueId)
+{
+    if (venueId <= 0)
+        return tr("This venue is no longer available.");
+    const auto error = writeRegularData([&](QSqlQuery &query) {
+        execute(query, "DELETE FROM regularVenueSingers WHERE venueId = ?", {venueId});
+        execute(query, "DELETE FROM regularVenues WHERE id = ?", {venueId});
+        if (query.numRowsAffected() != 1)
+            return tr("This venue is no longer available.");
+        return QString{};
+    });
+    if (error.isEmpty()) {
+        if (m_venueFilter == venueId)
+            m_venueFilter = 0;
+        loadSingers();
+        emit venuesChanged();
+    }
+    return error;
+}
+
+QString TableModelHistorySingers::setSingerVenues(const okj::HistorySinger &singer, const QList<int> &venueIds)
+{
+    return editHistory(singer, [&](QSqlQuery &query) {
+        QSet<int> toAdd(venueIds.begin(), venueIds.end());
+        QList<int> toRemove;
+        execute(query, "SELECT venueId FROM regularVenueSingers WHERE singerId = ?", {singer.historySingerId});
+        while (query.next()) {
+            const auto currentId = query.value(0).toInt();
+            if (!toAdd.remove(currentId))
+                toRemove.append(currentId);
+        }
+        if (query.lastError().isValid())
+            throw std::runtime_error(query.lastError().text().toStdString());
+        query.finish();
+        for (const auto venueId : toRemove)
+            execute(query, "DELETE FROM regularVenueSingers WHERE singerId = ? AND venueId = ?",
+                    {singer.historySingerId, venueId});
+        for (const auto venueId : toAdd) {
+            execute(query, "INSERT INTO regularVenueSingers (venueId, singerId) "
+                           "SELECT id, ? FROM regularVenues WHERE id = ?", {singer.historySingerId, venueId});
+            if (query.numRowsAffected() != 1)
+                return tr("A selected venue is no longer available. Refresh the venues and try again.");
+        }
+        return QString{};
+    }, false);
+}
+
+void TableModelHistorySingers::setVenueFilter(int venueId)
+{
+    if (m_venueFilter == venueId)
+        return;
+    m_venueFilter = venueId;
+    loadSingers();
 }
 
 QString TableModelHistorySingers::rename(const okj::HistorySinger &singer, const QString &newName,
@@ -232,7 +367,7 @@ std::vector<okj::HistorySinger> &TableModelHistorySingers::singers()
     return m_singers;
 }
 
-okj::HistorySinger TableModelHistorySingers::getSinger(const int historySingerId)
+okj::HistorySinger TableModelHistorySingers::getSinger(const int historySingerId) const
 {
     auto result = std::find_if(m_singers.begin(), m_singers.end(), [&historySingerId] (const okj::HistorySinger& singer) {
        return (singer.historySingerId == historySingerId);

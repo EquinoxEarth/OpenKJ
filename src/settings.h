@@ -350,6 +350,8 @@ public:
     QString uuid();
     uint slideShowInterval();
     int lastSingerAddPositionType();
+    [[nodiscard]] int regularSingerVenueFilter() const;
+    void setRegularSingerVenueFilter(int venueId);
     void saveShortcutKeySequence(const QString &name, const QKeySequence &sequence);
     QKeySequence loadShortcutKeySequence(const QString &name);
     bool cdgPrescalingEnabled();

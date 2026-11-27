@@ -74,7 +74,7 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
     if (version < 105 && !addColumn("rotationSingers", "addts", "TIMESTAMP"))
         return query.lastError().text();
 
-    constexpr int currentVersion = 109;
+    constexpr int currentVersion = 110;
     if (version < 106) {
         if (!query.exec("CREATE TABLE IF NOT EXISTS dbSongHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, filepath TEXT, artist TEXT, title TEXT, songid TEXT, timestamp TIMESTAMP)") ||
             !query.exec("CREATE INDEX IF NOT EXISTS idx_filepath ON dbSongHistory(filepath)") ||
@@ -139,13 +139,26 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
     if (version < 109 && !addColumn("rotationSingers", "paused", "INTEGER NOT NULL DEFAULT 0"))
         return query.lastError().text();
 
+    if (version < 110 &&
+        (!query.exec("CREATE TABLE IF NOT EXISTS regularVenues "
+                     "(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE)") ||
+         !query.exec("CREATE TABLE IF NOT EXISTS regularVenueSingers ("
+                     "venueId INTEGER NOT NULL REFERENCES regularVenues(id) ON DELETE CASCADE, "
+                     "singerId INTEGER NOT NULL REFERENCES historySingers(id) ON DELETE CASCADE, "
+                     "PRIMARY KEY (venueId, singerId))") ||
+         !query.exec("CREATE INDEX IF NOT EXISTS idx_regularVenueSingers_singer "
+                     "ON regularVenueSingers(singerId, venueId)")))
+        return query.lastError().text();
+
     // Catch required schema missing from an older, incorrectly advanced database.
     if (!query.exec("SELECT searchstring, plays, lastplay, moveFingerprint FROM dbsongs LIMIT 0") ||
         !query.exec("SELECT addts, paused FROM rotationSingers LIMIT 0") ||
         !query.exec("SELECT custompattern FROM sourceDirs LIMIT 0") ||
         !query.exec("SELECT patternid FROM custompatterns LIMIT 0") ||
         !query.exec("SELECT id, name FROM historySingers LIMIT 0") ||
-        !query.exec("SELECT id, historySinger, filepath, artist, title, songid, keychange, plays, lastplay FROM historySongs LIMIT 0"))
+        !query.exec("SELECT id, historySinger, filepath, artist, title, songid, keychange, plays, lastplay FROM historySongs LIMIT 0") ||
+        !query.exec("SELECT id, name FROM regularVenues LIMIT 0") ||
+        !query.exec("SELECT venueId, singerId FROM regularVenueSingers LIMIT 0"))
         return QStringLiteral("The database schema is incomplete. %1").arg(query.lastError().text());
     query.finish();
 

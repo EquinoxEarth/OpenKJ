@@ -249,54 +249,46 @@ void DlgAddSong::pushButtonAddClicked()
         close();
         break;
     }
-    case 2:
-        if (m_rotModel.pausedSingerExists(ui->comboBoxRegSingers->currentText())) {
+    case 2: {
+        const auto name = ui->comboBoxRegSingers->currentText();
+        if (name.isEmpty())
+            return;
+        if (m_rotModel.pausedSingerExists(name)) {
             QMessageBox::warning(this, tr("Singer paused"), tr("Resume this singer from the Paused list."));
             return;
         }
-        if (m_rotModel.singerExists(ui->comboBoxRegSingers->currentText()))
-        {
-            int existingId = m_rotModel.getSingerByName(ui->comboBoxRegSingers->currentText()).id;
-            if (m_rotModel.getSinger(existingId).regular)
-            {
-                QMessageBox msgBox;
-                msgBox.setText("Regular singer already loaded");
-                msgBox.setInformativeText("That regular singer is already loaded in the rotation.\n"
-                                          "Would you like to add the song to their queue instead?");
-                msgBox.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
-                msgBox.setDefaultButton(QMessageBox::Yes);
-                if (msgBox.exec() == QMessageBox::Yes)
-                {
-                    m_queueModel.songAddSlot(m_songId, existingId, ui->spinBoxKeyChange->value());
-                    emit newSingerAdded(m_rotModel.getSinger(existingId).position);
-                    close();
-                }
-            }
-            else
-            {
-                auto answer = QMessageBox::question(this,
-                                                    "A singer by this name already exists in the rotation",
-                                                    "A singer with this name is currently in the rotation, but they aren't marked as a regular.\n"
-                                                    "Would you like to add the song to their queue and load this regular's song history for "
-                                                    "the matching rotation singer?",
-                                                    QMessageBox::StandardButtons(QMessageBox::Yes|QMessageBox::Cancel),
-                                                    QMessageBox::Yes
-                                                    );
-                if (answer == QMessageBox::Yes)
-                {
-                    int singerId = m_rotModel.getSingerByName(ui->comboBoxRegSingers->currentText()).id;
-                    m_rotModel.singerMakeRegular(singerId);
-                    m_queueModel.songAddSlot(m_songId, singerId, ui->spinBoxKeyChange->value());
-                    emit newSingerAdded(m_rotModel.getSinger(singerId).position);
-                }
-            }
-        }
-        else
-        {
-            m_rotModel.singerAddWithSong(ui->comboBoxRegSingers->currentText(), ui->comboBoxPosition->currentIndex(), m_songId, ui->spinBoxKeyChange->value(), true);
+        const auto matching = m_rotModel.getSingerByName(name, Qt::CaseInsensitive);
+        if (!matching.isValid() && !m_rotModel.singerExists(name)) {
+            m_rotModel.singerAddWithSong(name, ui->comboBoxPosition->currentIndex(), m_songId,
+                                         ui->spinBoxKeyChange->value(), true);
             close();
+            return;
         }
-        break;
+        if (!matching.isValid() || !m_rotModel.regularHistoryMatches(name, matching.name)) {
+            QMessageBox::warning(this, tr("Singer name conflict"),
+                tr("This name matches a different or ambiguous singer in the rotation. Use distinct names to keep their histories separate."));
+            return;
+        }
+        const auto answer = QMessageBox::question(this, tr("Singer already in rotation"),
+            matching.regular ? tr("Add the song to this regular singer's queue?")
+                             : tr("Load this regular's history and add the song to the matching singer's queue?"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+        if (answer != QMessageBox::Yes)
+            return;
+        const auto current = m_rotModel.getSinger(matching.id);
+        if (!current.isValid() || current.name != matching.name ||
+            !m_rotModel.regularHistoryMatches(name, current.name)) {
+            QMessageBox::warning(this, tr("Singer changed"), tr("The matching singer changed while the prompt was open. Try again."));
+            return;
+        }
+        if (!current.regular)
+            m_rotModel.singerMakeRegular(current.id);
+        m_queueModel.songAddSlot(m_songId, current.id, ui->spinBoxKeyChange->value());
+        emit newSingerAdded(current.position);
+        if (matching.regular)
+            close();
+        return;
+    }
     }
 }
 

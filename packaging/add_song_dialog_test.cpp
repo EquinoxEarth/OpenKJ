@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -14,6 +15,7 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTest>
+#include <QTimer>
 #include <spdlog/sinks/null_sink.h>
 #include <cstdio>
 #include <stdexcept>
@@ -34,10 +36,29 @@ int main(int argc, char **argv)
     try {
         require(database.open(), "Cannot open isolated database");
         QSqlQuery query;
-        require(query.exec("CREATE TABLE historySingers (name TEXT)"), "Cannot create test history");
+        require(query.exec("CREATE TABLE historySingers (id INTEGER PRIMARY KEY, name TEXT UNIQUE)"), "Cannot create test history");
         TableModelKaraokeSongs library;
         TableModelQueueSongs queue(library);
         TableModelRotation rotation;
+        require(query.exec("INSERT INTO historySingers (name) VALUES ('Ada')"), "Cannot create saved singer");
+        rotation.onRotationLoaded({okj::RotationSinger(42, "ADA", 0, true, QDateTime{})});
+        QPointer<DlgAddSong> regularDialog = new DlgAddSong(rotation, queue, 777);
+        regularDialog->show();
+        regularDialog->findChild<QRadioButton *>("radioButtonLoadRegAndAdd")->setChecked(true);
+        int regularTarget = -1;
+        const auto queueRequest = QObject::connect(&queue, &TableModelQueueSongs::requestAddSongToQueue,
+            [&](int singer, int, int) { regularTarget = singer; });
+        QTimer::singleShot(0, &app, [&] {
+            auto *confirm = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (auto *yes = confirm ? confirm->button(QMessageBox::Yes) : nullptr)
+                yes->click();
+            else if (confirm)
+                confirm->reject();
+        });
+        regularDialog->findChild<QPushButton *>("pushButtonAdd")->click();
+        require(regularTarget == 42, "Loading a regular must queue the song on the existing singer despite different capitalization");
+        QObject::disconnect(queueRequest);
+
         for (const auto config : {QPair<int, int>{13, 0}, {13, 12}, {20, 12}}) {
             auto font = app.font();
             font.setPointSize(config.first);

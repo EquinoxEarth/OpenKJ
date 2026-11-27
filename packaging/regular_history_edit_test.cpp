@@ -101,6 +101,42 @@ private slots:
         QCOMPARE(queryValue("SELECT count(*) FROM historySongs WHERE historySinger=12").toInt(), 1);
     }
 
+    void loadingRegularMatchesTheActiveSingerRegardlessOfCase()
+    {
+        TableModelRotation rotation;
+        rotation.onRotationLoaded({okj::RotationSinger(42, "ADA", 0, false, QDateTime{})});
+        DlgRegularSingers dialog(&rotation);
+        dialog.regularsChanged();
+        QSignalSpy flagChanged(&rotation, &TableModelRotation::requestSetSingerRegular);
+        QSignalSpy singerAdded(&rotation, &TableModelRotation::requestAddSinger);
+        const auto clicked = dialog.historySingersModel().index(0, 1);
+        QCOMPARE(clicked.data().toString(), QString("Ada"));
+
+        bool confirmed = false;
+        QTimer::singleShot(0, &dialog, [&] {
+            auto *confirm = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            auto *yes = confirm ? confirm->button(QMessageBox::Yes) : nullptr;
+            if (!yes) {
+                if (confirm)
+                    confirm->reject();
+                return;
+            }
+            confirmed = true;
+            yes->click();
+        });
+        QVERIFY(QMetaObject::invokeMethod(&dialog, "on_tableViewRegulars_doubleClicked", Qt::DirectConnection,
+                                          Q_ARG(QModelIndex, clicked)));
+        QVERIFY(confirmed);
+        QCOMPARE(flagChanged.size(), 1);
+        QCOMPARE(flagChanged.first().at(0).toInt(), 42);
+        QVERIFY(flagChanged.first().at(1).toBool());
+        QCOMPARE(singerAdded.size(), 0);
+
+        queryValue("INSERT INTO historySingers (id, name) VALUES (13, 'ADA')");
+        QVERIFY(!rotation.regularHistoryMatches("Ada", "ADA"));
+        QVERIFY(rotation.regularHistoryMatches("Ada", "Ada"));
+    }
+
     void changedRecordAndFailedDeleteKeepTheHistory()
     {
         TableModelHistorySingers model;

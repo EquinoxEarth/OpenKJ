@@ -1,4 +1,5 @@
 #include "tablemodelrotation.h"
+#include "historysingerlookup.h"
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QDateTime>
@@ -376,7 +377,7 @@ bool TableModelRotation::pausedSingerExists(const QString &name) const {
 
 bool TableModelRotation::singerExists(const QString &name) const {
     auto it = std::find_if(m_singers.begin(), m_singers.end(), [&name](const okj::RotationSinger &singer) {
-        return (name.toLower() == singer.name.toLower());
+        return singer.name.compare(name, Qt::CaseInsensitive) == 0;
     });
     return (it != m_singers.end());
 }
@@ -401,6 +402,20 @@ void TableModelRotation::singerMakeRegular(const int singerId) {
 
 void TableModelRotation::singerDisableRegularTracking(const int singerId) {
     singerSetRegular(singerId, false);
+}
+
+bool TableModelRotation::regularHistoryMatches(const QString &savedName, const QString &rotationName) const
+{
+    if (savedName == rotationName)
+        return true;
+    QSqlQuery query;
+    try {
+        const int savedId = okj::findHistorySingerId(query, savedName);
+        return savedId > 0 && savedId == okj::findHistorySingerId(query, rotationName);
+    } catch (const std::runtime_error &error) {
+        m_logger->warn("{} Could not match regular singer: {}", m_loggingPrefix, error.what());
+        return false;
+    }
 }
 
 bool TableModelRotation::historySingerExists(const QString &name) const {
@@ -726,13 +741,20 @@ const okj::RotationSinger &TableModelRotation::getSinger(int singerId) const {
     return *it;
 }
 
-const okj::RotationSinger &TableModelRotation::getSingerByName(const QString &name) const {
-    auto it = std::find_if(m_singers.begin(), m_singers.end(), [&name](const okj::RotationSinger &singer) {
-        return singer.name == name;
-    });
-    if (it == m_singers.end())
-        return InvalidSinger;
-    return *it;
+const okj::RotationSinger &TableModelRotation::getSingerByName(const QString &name, Qt::CaseSensitivity match) const
+{
+    const okj::RotationSinger *candidate = nullptr;
+    bool ambiguous = false;
+    for (const auto &singer : m_singers) {
+        if (singer.name == name)
+            return singer;
+        if (match == Qt::CaseInsensitive && singer.name.compare(name, Qt::CaseInsensitive) == 0) {
+            if (candidate)
+                ambiguous = true;
+            candidate = &singer;
+        }
+    }
+    return candidate && !ambiguous ? *candidate : InvalidSinger;
 }
 
 QList<int> TableModelRotation::upcomingSingerPositions(int limit, bool includeEmpty) const

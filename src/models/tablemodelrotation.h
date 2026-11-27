@@ -64,8 +64,10 @@ public:
 
     [[nodiscard]] const okj::RotationSinger& getSingerAtPosition(int position) const;
     [[nodiscard]] const okj::RotationSinger& getSinger(int singerId) const;
-    [[nodiscard]] const okj::RotationSinger& getSingerByName(const QString &name) const;
+    [[nodiscard]] const okj::RotationSinger& getSingerByName(const QString &name,
+                                                               Qt::CaseSensitivity match = Qt::CaseSensitive) const;
     [[nodiscard]] int currentSinger() const;
+    [[nodiscard]] bool regularHistoryMatches(const QString &savedName, const QString &rotationName) const;
     [[nodiscard]] bool historySingerExists(const QString &name) const;
     [[nodiscard]] QStringList historySingers() const;
     [[nodiscard]] int positionTurnDistance(int position) const;

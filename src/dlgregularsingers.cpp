@@ -364,29 +364,36 @@ void DlgRegularSingers::on_lineEditSearch_textChanged(const QString &filter)
 
 void DlgRegularSingers::on_tableViewRegulars_doubleClicked(const QModelIndex &index)
 {
-    QString singerName = index.sibling(index.row(), 1).data().toString();
+    const auto singerName = index.siblingAtColumn(1).data().toString();
+    if (singerName.isEmpty())
+        return;
     if (m_rotModel->pausedSingerExists(singerName)) {
         QMessageBox::warning(this, tr("Singer paused"), tr("Resume this singer from the Paused list."));
         return;
     }
-    if (m_rotModel->singerExists(singerName))
-    {
-        if (m_rotModel->getSingerByName(singerName).regular)
-        {
-            QMessageBox::warning(this, "This regular singer is already in the rotation",
-                                 "This regular singer already exists in the current rotation.\n\nAction cancelled.");
+    const auto matching = m_rotModel->getSingerByName(singerName, Qt::CaseInsensitive);
+    if (matching.isValid() || m_rotModel->singerExists(singerName)) {
+        if (!matching.isValid() || !m_rotModel->regularHistoryMatches(singerName, matching.name)) {
+            QMessageBox::warning(this, tr("Singer name conflict"),
+                                 tr("This name matches a different or ambiguous singer in the rotation. Use distinct names to keep their histories separate."));
             return;
         }
-        auto answer = QMessageBox::question(this,
-                                            "A singer by this name already exists in the rotation",
-                                            "A singer with this name is currently in the rotation, but they aren't marked as a regular.\n"
-                                            "Would you like load this regular's song history for the matching rotation singer?",
-                                            QMessageBox::StandardButtons(QMessageBox::Yes|QMessageBox::Cancel),
-                                            QMessageBox::Yes
-                                            );
-        if (answer == QMessageBox::Yes)
-        {
-            m_rotModel->singerMakeRegular(m_rotModel->getSingerByName(singerName).id);
+        if (matching.regular) {
+            QMessageBox::information(this, tr("Regular singer already loaded"),
+                                     tr("This regular singer is already in the rotation."));
+            return;
+        }
+        const auto answer = QMessageBox::question(this, tr("Use saved singer history?"),
+            tr("A singer with this name is in the rotation. Load this regular's history for them?"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+        if (answer == QMessageBox::Yes) {
+            const auto &current = m_rotModel->getSinger(matching.id);
+            if (!current.isValid() || current.name != matching.name ||
+                !m_rotModel->regularHistoryMatches(singerName, current.name)) {
+                QMessageBox::warning(this, tr("Singer changed"), tr("The matching singer changed while the prompt was open. Try again."));
+                return;
+            }
+            m_rotModel->singerMakeRegular(matching.id);
         }
         return;
     }

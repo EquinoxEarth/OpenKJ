@@ -4,6 +4,7 @@
 #include <QDesktopServices>
 #include <QMenu>
 #include <QMessageBox>
+#include <QSignalBlocker>
 #include "okjsongbookapi.h"
 #include <QProgressDialog>
 #include "src/models/tableviewtooltipfilter.h"
@@ -16,7 +17,7 @@
 QString toMixedCase(const QString &s) {
     if (s.isNull())
         return {};
-    if (s.size() < 1)
+    if (s.trimmed().isEmpty())
         return {};
     QStringList parts = s.split(' ', Qt::SkipEmptyParts);
     for (int i = 1; i < parts.size(); ++i)
@@ -45,13 +46,16 @@ DlgRequests::DlgRequests(TableModelRotation &rotationModel, OKJSongbookAPI &song
             m_reqLogger->flush();
         }
     }
-    curRequestId = -1;
     ui->setupUi(this);
     requestsModel = new TableModelRequests(songbookApi, this);
     dbModel.loadData();
+    connect(requestsModel, &TableModelRequests::modelAboutToBeReset, this, [this] {
+        resettingRequests = true;
+    });
     ui->tableViewRequests->setModel(requestsModel);
     ui->tableViewRequests->viewport()->installEventFilter(new TableViewToolTipFilter(ui->tableViewRequests));
-    connect(requestsModel, &TableModelRequests::layoutChanged, this, &DlgRequests::requestsModified);
+    connect(requestsModel, &TableModelRequests::modelReset, this, &DlgRequests::restoreRequestSelection);
+    connect(requestsModel, &TableModelRequests::modelReset, this, &DlgRequests::requestsModified);
     ui->tableViewSearch->setModel(&dbModel);
     ui->tableViewSearch->viewport()->installEventFilter(new TableViewToolTipFilter(ui->tableViewSearch));
     ui->groupBoxAddSong->setDisabled(true);
@@ -176,18 +180,13 @@ void DlgRequests::requestsModified() {
     m_layout.schedule();
     if (requestsModel->count() > 0 && m_settings.testingEnabled() && testTimer.isActive()) {
         ui->tableViewRequests->selectRow(0);
-        for (auto i=0; i<20; i++)
-            QApplication::processEvents();
-        dbModel.search(ui->lineEditSearch->text());
-        for (auto i=0; i<20; i++)
-            QApplication::processEvents();
-        QTimer::singleShot(250, [&] () {
+        const int requestId = selectedRequestId;
+        QTimer::singleShot(250, this, [this, requestId] {
+            if (requestId != selectedRequestId || pendingRequest || dbModel.isLoading() ||
+                dbModel.rowCount({}) == 0)
+                return;
             ui->tableViewSearch->selectRow(0);
-            QApplication::processEvents();
             on_pushButtonAddSong_clicked();
-            songbookApi.removeRequest(requestsModel->requests().at(0).requestId());
-            if (rotModel.singerCount() > 5)
-                rotModel.singerDelete(rotModel.getSingerAtPosition(0).id);
         });
         ui->pushButtonRunTortureTest->setText("Running Torture Test (" + QString::number(++testruns) + ")");
     }
@@ -201,60 +200,65 @@ void DlgRequests::on_lineEditSearch_returnPressed() {
     dbModel.search(ui->lineEditSearch->text());
 }
 
-void DlgRequests::requestSelectionChanged(const QItemSelection &current, const QItemSelection &previous) {
-    ui->tableViewSearch->clearSelection();
-    ui->groupBoxAddSong->setDisabled(true);
-    if (current.indexes().size() == 0) {
-        dbModel.search("yeahjustsomethingitllneverfind.imlazylikethat");
-        ui->groupBoxSongDb->setDisabled(true);
-        ui->comboBoxSingers->setCurrentIndex(0);
-        ui->spinBoxKey->setValue(0);
-        curSelReqSinger = "";
-        return;
-    }
-    QModelIndex index = current.indexes().at(0);
-    Q_UNUSED(previous);
-    if ((index.isValid()) && (ui->tableViewRequests->selectionModel()->selectedIndexes().size() > 0)) {
-        ui->groupBoxSongDb->setEnabled(true);
-        ui->comboBoxSingers->clear();
-        QString singerName = index.sibling(index.row(), 0).data().toString();
-        curSelReqSinger = singerName;
-        QStringList singers = rotModel.singers();
-        singers.sort(Qt::CaseInsensitive);
-        ui->comboBoxSingers->addItems(singers);
-
-        QString filterStr =
-                index.sibling(index.row(), 1).data().toString() + " " + index.sibling(index.row(), 2).data().toString();
-        dbModel.search(filterStr);
-        ui->lineEditSearch->setText(filterStr);
-        //ui->lineEditSingerName->setText(singerName);
-        ui->lineEditSingerName->setText(toMixedCase(singerName));
-        ui->spinBoxKey->setValue(requestsModel->requests().at(index.row()).key());
-
-        int s = -1;
-        for (int i = 0; i < singers.size(); i++) {
-            if (singers.at(i).toLower().trimmed() == singerName.toLower().trimmed()) {
-                s = i;
-                break;
-            }
+void DlgRequests::restoreRequestSelection()
+{
+    for (int row = 0; selectedRequestId > 0 && row < requestsModel->count(); ++row) {
+        if (requestsModel->index(row, 0).data(Qt::UserRole).toInt() == selectedRequestId) {
+            ui->tableViewRequests->selectionModel()->setCurrentIndex(requestsModel->index(row, 0),
+                QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            break;
         }
-        if (s != -1) {
-            ui->comboBoxSingers->setCurrentIndex(s);
-            ui->radioButtonExistingSinger->setChecked(true);
-        } else {
-            ui->radioButtonNewSinger->setChecked(true);
-        }
-    } else {
-        dbModel.search("yeahjustsomethingitllneverfind.imlazylikethat");
     }
+    resettingRequests = false;
+    requestSelectionChanged({}, {});
 }
 
-void DlgRequests::songSelectionChanged(const QItemSelection &current, const QItemSelection &previous) {
-    Q_UNUSED(previous);
-    if (current.indexes().size() == 0) {
-        ui->groupBoxAddSong->setDisabled(true);
-    } else
-        ui->groupBoxAddSong->setEnabled(true);
+void DlgRequests::requestSelectionChanged(const QItemSelection &, const QItemSelection &)
+{
+    if (resettingRequests)
+        return;
+
+    const auto rows = ui->tableViewRequests->selectionModel()->selectedRows();
+    const auto index = rows.isEmpty() ? QModelIndex{} : rows.first();
+    const int requestId = index.isValid() ? index.data(Qt::UserRole).toInt() : -1;
+    if (requestId == selectedRequestId)
+        return;
+    selectedRequestId = requestId;
+    ui->tableViewSearch->clearSelection();
+    ui->groupBoxSongDb->setEnabled(index.isValid());
+    updateAddSongEnabled();
+
+    if (!index.isValid()) {
+        const QSignalBlocker blockSearch(ui->lineEditSearch);
+        ui->lineEditSearch->clear();
+        ui->lineEditSingerName->clear();
+        ui->spinBoxKey->setValue(0);
+        curSelReqSinger.clear();
+        return;
+    }
+
+    const auto request = requestsModel->requests().at(index.row());
+    curSelReqSinger = request.singer();
+    const auto filter = request.artist() + " " + request.title();
+    if (ui->lineEditSearch->text() == filter)
+        dbModel.search(filter);
+    else
+        ui->lineEditSearch->setText(filter);
+    ui->lineEditSingerName->setText(toMixedCase(curSelReqSinger));
+    ui->spinBoxKey->setValue(request.key());
+    ui->radioButtonNewSinger->setChecked(true);
+    rotationChanged();
+}
+
+void DlgRequests::songSelectionChanged(const QItemSelection &, const QItemSelection &)
+{
+    updateAddSongEnabled();
+}
+
+void DlgRequests::updateAddSongEnabled()
+{
+    ui->groupBoxAddSong->setEnabled(!pendingRequest && selectedRequestId > 0 &&
+                                    ui->tableViewSearch->selectionModel()->hasSelection());
 }
 
 void DlgRequests::on_radioButtonExistingSinger_toggled(bool checked) {
@@ -295,62 +299,59 @@ void DlgRequests::on_tableViewRequests_clicked(const QModelIndex &index) {
         ui->comboBoxSingers->clear();
         ui->spinBoxKey->setValue(0);
         ui->radioButtonExistingSinger->setChecked(true);
-    } else {
-        curRequestId = index.data(Qt::UserRole).toInt();
     }
 }
 
-void DlgRequests::on_pushButtonAddSong_clicked() {
-    if (ui->tableViewRequests->selectionModel()->selectedIndexes().empty() ||
-        ui->tableViewSearch->selectionModel()->selectedIndexes().empty())
+void DlgRequests::on_pushButtonAddSong_clicked()
+{
+    songbookApi.configurationChanged();
+    const auto songs = ui->tableViewSearch->selectionModel()->selectedRows();
+    if (pendingRequest || selectedRequestId <= 0 || songs.isEmpty())
         return;
-    auto song = qvariant_cast<std::shared_ptr<okj::KaraokeSong>>(
-            ui->tableViewSearch->selectionModel()->selectedIndexes().at(0).data(Qt::UserRole)
-    );
-    int keyChg = ui->spinBoxKey->value();
+    const auto song = songs.first().data(Qt::UserRole).value<std::shared_ptr<okj::KaraokeSong>>();
+    if (!song)
+        return;
+
+    int singerId = -1;
+    QString newSinger;
     if (ui->radioButtonNewSinger->isChecked()) {
-        if (rotModel.pausedSingerExists(ui->lineEditSingerName->text())) {
+        newSinger = ui->lineEditSingerName->text().trimmed();
+        if (rotModel.pausedSingerExists(newSinger)) {
             QMessageBox::warning(this, tr("Singer paused"), tr("Resume this singer from the Paused list."));
             return;
         }
-        if (ui->lineEditSingerName->text() == "" || rotModel.singerExists(ui->lineEditSingerName->text()))
+        if (newSinger.isEmpty() || rotModel.singerExists(newSinger))
             return;
-        int newSingerId = rotModel.singerAdd(ui->lineEditSingerName->text(),
-                                             ui->comboBoxAddPosition->currentIndex());
-        emit addRequestSong(song->id, newSingerId, keyChg);
-        m_reqLogger->info(
-                "RequestID: {} | Added to new singer | Name: {} | Position: {} | Wait: {} | Song: {} - {} - {} | Key: {}",
-                curRequestId,
-                ui->lineEditSingerName->text().toStdString(),
-                rotModel.getSinger(newSingerId).position,
-                rotModel.singerTurnDistance(newSingerId),
-                song->songid,
-                song->artist,
-                song->title,
-                keyChg
-        );
-        m_reqLogger->flush();
-    } else if (ui->radioButtonExistingSinger->isChecked()) {
-        emit addRequestSong(song->id, rotModel.getSingerByName(ui->comboBoxSingers->currentText()).id, keyChg);
-        m_reqLogger->info("RequestID: {} | Added to existing singer | Name: {} | Song: {} - {} - {} | Key: {}",
-                          curRequestId,
-                          ui->comboBoxSingers->currentText().toStdString(),
-                          song->songid.toStdString(),
-                          song->artist.toStdString(),
-                          song->title.toStdString(),
-                          keyChg
-        );
-        m_reqLogger->flush();
+    } else {
+        singerId = rotModel.getSingerByName(ui->comboBoxSingers->currentText()).id;
+        if (singerId < 0)
+            return;
     }
-    if (m_settings.requestRemoveOnRotAdd()) {
-        songbookApi.removeRequest(curRequestId);
-        m_reqLogger->info("RequestID: {} | Auto-removed after add to singer queue", curRequestId);
-        m_reqLogger->flush();
-        ui->tableViewRequests->selectionModel()->clearSelection();
-        ui->lineEditSearch->clear();
-        ui->lineEditSingerName->clear();
-        ui->comboBoxSingers->clear();
-        ui->radioButtonExistingSinger->setChecked(true);
+
+    pendingRequest = PendingRequest{++nextSubmission, selectedRequestId, m_settings.requestServerVenue(),
+                                    songbookApi.requestAccountRevision(), ui->checkBoxDelOnAdd->isChecked()};
+    updateAddSongEnabled();
+    emit queueRequest(nextSubmission, singerId, newSinger, ui->comboBoxAddPosition->currentIndex(),
+                      song->id, ui->spinBoxKey->value());
+}
+
+void DlgRequests::requestSaved(quint64 submission, bool committed)
+{
+    if (!pendingRequest || pendingRequest->submission != submission)
+        return;
+    const auto saved = *pendingRequest;
+    pendingRequest.reset();
+    updateAddSongEnabled();
+    if (!committed)
+        return;
+
+    m_reqLogger->info("RequestID: {} | Venue: {} | Song saved to singer queue", saved.requestId, saved.venueId);
+    m_reqLogger->flush();
+    if (saved.removeAfterSave) {
+        if (selectedRequestId == saved.requestId && m_settings.requestServerVenue() == saved.venueId &&
+            songbookApi.requestAccountRevision() == saved.accountRevision)
+            ui->tableViewRequests->clearSelection();
+        songbookApi.removeQueuedRequest(saved.requestId, saved.venueId, saved.accountRevision);
     }
 }
 
@@ -491,20 +492,19 @@ void DlgRequests::previewCdg(const std::shared_ptr<okj::KaraokeSong>& song) {
 }
 
 void DlgRequests::on_lineEditSearch_textChanged(const QString &arg1) {
-    static QString lastVal;
-    if (arg1.trimmed() != lastVal) {
-        dbModel.search(arg1);
-        lastVal = arg1.trimmed();
-    }
+    dbModel.search(arg1);
 }
 
 void DlgRequests::lineEditSearchEscapePressed() {
-    QModelIndex index;
-    index = ui->tableViewRequests->selectionModel()->selectedIndexes().at(0);
-    QString filterStr =
-            index.sibling(index.row(), 2).data().toString() + " " + index.sibling(index.row(), 3).data().toString();
-    dbModel.search(filterStr);
-    ui->lineEditSearch->setText(filterStr);
+    const auto rows = ui->tableViewRequests->selectionModel()->selectedRows();
+    if (rows.isEmpty())
+        return;
+    const auto request = requestsModel->requests().at(rows.first().row());
+    const auto filterStr = request.artist() + " " + request.title();
+    if (ui->lineEditSearch->text() == filterStr)
+        dbModel.search(filterStr);
+    else
+        ui->lineEditSearch->setText(filterStr);
 }
 
 void DlgRequests::autoSizeViews() {

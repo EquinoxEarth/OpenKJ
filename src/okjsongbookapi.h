@@ -77,6 +77,7 @@ private:
     };
     Configuration configuration;
     quint64 generation = 0;
+    quint64 accountRevision = 0;
     int deadlineMs;
     bool sslErrorReported = false;
     QSet<QString> polls;
@@ -84,7 +85,8 @@ private:
     QSet<QNetworkReply *> activeReplies;
 
     Configuration currentConfiguration();
-    void post(const QString &command, QJsonObject payload, bool poll, bool repeat = false);
+    void post(const QString &command, QJsonObject payload, bool poll, bool repeat = false,
+              const QString &failureSummary = {});
     void handleReply(const QString &command, const QJsonObject &response);
     void refreshLists();
     void markSynchronized();
@@ -96,6 +98,8 @@ public:
     void getSerial();
     void refreshRequests();
     void removeRequest(int requestId);
+    quint64 requestAccountRevision() const { return accountRevision; }
+    void removeQueuedRequest(int requestId, int venueId, quint64 expectedAccountRevision);
     bool getAccepting();
     void setAccepting(bool enabled);
     void refreshVenues();

@@ -212,7 +212,7 @@ void DatabaseWorker::addSinger(const QString &name, int positionHint, bool makeR
     loadRotation();
 }
 
-void DatabaseWorker::addSingerWithSong(const QString &name, int positionHint, int songId, int keyChange, bool makeRegular)
+bool DatabaseWorker::addSingerWithSong(const QString &name, int positionHint, int songId, int keyChange, bool makeRegular)
 {
     int singerId = -1;
     if (!write(-1, [&] {
@@ -234,16 +234,18 @@ void DatabaseWorker::addSingerWithSong(const QString &name, int positionHint, in
         singerId = query.lastInsertId().toInt();
     
         query.prepare("INSERT INTO queuesongs (singer, song, artist, title, discid, path, keychg, played, position) "
-                      "VALUES (:singerId, :songId, :songId, :songId, :songId, :songId, :key, 0, 0)");
+                      "SELECT :singerId, songid, songid, songid, songid, songid, :key, 0, 0 "
+                      "FROM dbSongs WHERE songid = :songId");
         query.bindValue(":singerId", singerId);
         query.bindValue(":songId", songId);
         query.bindValue(":key", keyChange);
         execute(query);
-    
-    })) return;
+        require(query.numRowsAffected() == 1, "The song is no longer in the karaoke library.");
+    })) return false;
     emit singerAdded(singerId, name, positionHint);
     emit queueUpdated(singerId);
     loadRotation();
+    return true;
 }
 
 void DatabaseWorker::moveSinger(int oldPosition, int newPosition)
@@ -331,23 +333,35 @@ void DatabaseWorker::clearRotation()
     loadRotation();
 }
 
-void DatabaseWorker::addSongToQueue(int singerId, int songId, int keyChange)
+bool DatabaseWorker::addSongToQueue(int singerId, int songId, int keyChange)
 {
     if (!write(singerId, [&] {
         // Use the destination queue's persisted order, independent of which singer
         // is currently displayed. Compute the append position in the same statement.
         QSqlQuery query(m_db);
         query.prepare("INSERT INTO queuesongs (singer, song, artist, title, discid, path, keychg, played, position) "
-                      "SELECT :singerId, :songId, :songId, :songId, :songId, :songId, :key, 0, "
-                      "COALESCE(MAX(position), -1) + 1 FROM queuesongs WHERE singer = :singerId");
+                      "SELECT :singerId, songid, songid, songid, songid, songid, :key, 0, "
+                      "(SELECT COALESCE(MAX(position), -1) + 1 FROM queuesongs WHERE singer = :singerId) "
+                      "FROM dbSongs WHERE songid = :songId "
+                      "AND EXISTS (SELECT 1 FROM rotationSingers WHERE singerid = :singerId)");
         query.bindValue(":singerId", singerId);
         query.bindValue(":songId", songId);
         query.bindValue(":key", keyChange);
         execute(query);
-    
-    })) return;
+        require(query.numRowsAffected() == 1, "The singer or song is no longer available.");
+    })) return false;
     emit queueUpdated(singerId);
     loadRotation();
+    return true;
+}
+
+void DatabaseWorker::queueSongbookRequest(quint64 submission, int singerId, const QString &newSinger,
+                                          int positionHint, int songId, int keyChange)
+{
+    const bool committed = singerId < 0
+        ? addSingerWithSong(newSinger, positionHint, songId, keyChange, false)
+        : addSongToQueue(singerId, songId, keyChange);
+    emit songbookRequestSaved(submission, committed, singerId);
 }
 
 void DatabaseWorker::moveQueueSong(int singerId, int oldPosition, int newPosition)

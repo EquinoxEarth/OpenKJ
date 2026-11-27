@@ -162,6 +162,7 @@ void OKJSongbookAPI::configurationChanged()
                                 next.enabled != configuration.enabled;
     const bool requestSourceChanged = accountChanged || next.venue != configuration.venue;
     if (accountChanged) {
+        ++accountRevision;
         venues.clear();
         venuesLoaded = false;
     }
@@ -183,7 +184,8 @@ void OKJSongbookAPI::configurationChanged()
     }
 }
 
-void OKJSongbookAPI::post(const QString &command, QJsonObject payload, bool poll, bool repeat)
+void OKJSongbookAPI::post(const QString &command, QJsonObject payload, bool poll, bool repeat,
+                          const QString &failureSummary)
 {
     configurationChanged();
     if (!configuration.enabled)
@@ -203,7 +205,7 @@ void OKJSongbookAPI::post(const QString &command, QJsonObject payload, bool poll
     auto context = QPointer<OKJSongbookAPI>(this);
     const auto issuedGeneration = generation;
     auto *reply = sendRequest(*manager, configuration.url, payload, configuration.ignoreCertificates, deadlineMs,
-        [context, issuedGeneration, command, payload, poll](QNetworkReply *reply, const QJsonObject &response, const QString &error) {
+        [context, issuedGeneration, command, payload, poll, failureSummary](QNetworkReply *reply, const QJsonObject &response, const QString &error) {
             if (!context)
                 return;
             context->activeReplies.remove(reply);
@@ -218,7 +220,9 @@ void OKJSongbookAPI::post(const QString &command, QJsonObject payload, bool poll
                     context->m_logger->warn("{} {} failed: {}", context->m_loggingPrefix, command.toStdString(), error.toStdString());
                 if (!poll)
                     emit context->requestActionFailed(
-                        context->tr("The Songbook action could not be confirmed. %1").arg(error));
+                        failureSummary.isEmpty()
+                            ? context->tr("The Songbook action could not be confirmed. %1").arg(error)
+                            : failureSummary + QStringLiteral(" ") + error);
                 else if (command == "getRequests" || command == "getVenues")
                     context->serial = 0;
             } else if (!repeat) {
@@ -255,6 +259,17 @@ void OKJSongbookAPI::triggerTestAdd()
 void OKJSongbookAPI::removeRequest(int requestId)
 {
     post("deleteRequest", {{"venue_id", m_settings.requestServerVenue()}, {"request_id", requestId}}, false);
+}
+
+void OKJSongbookAPI::removeQueuedRequest(int requestId, int venueId, quint64 expectedAccountRevision)
+{
+    configurationChanged();
+    if (accountRevision != expectedAccountRevision || !configuration.enabled) {
+        emit requestActionFailed(tr("The song was queued locally. The Songbook account changed before the request could be removed."));
+        return;
+    }
+    post("deleteRequest", {{"venue_id", venueId}, {"request_id", requestId}}, false, false,
+         tr("The song was queued locally. Songbook could not confirm removal of the request."));
 }
 
 bool OKJSongbookAPI::getAccepting()

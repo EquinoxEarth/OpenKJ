@@ -542,6 +542,38 @@ private slots:
         QCOMPARE(value("SELECT position FROM queuesongs WHERE qsongid = 21").toInt(), 0);
     }
 
+    void songbookSubmissionReportsItsOwnCommitResult()
+    {
+        QSignalSpy saved(worker.get(), &DatabaseWorker::songbookRequestSaved);
+        exec("CREATE TRIGGER fail_request_insert BEFORE INSERT ON queuesongs "
+             "BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END");
+        worker->queueSongbookRequest(1, -1, "Request singer", 0, 1, -2);
+        worker->queueSongbookRequest(2, 2, {}, 0, 1, 3);
+        QCOMPARE(saved.size(), 2);
+        QCOMPARE(saved.at(0).at(0).toULongLong(), quint64(1));
+        QCOMPARE(saved.at(1).at(0).toULongLong(), quint64(2));
+        QVERIFY(!saved.at(0).at(1).toBool());
+        QVERIFY(!saved.at(1).at(1).toBool());
+        QCOMPARE(value("SELECT COUNT(*) FROM rotationsingers").toInt(), 3);
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs").toInt(), 3);
+
+        exec("DROP TRIGGER fail_request_insert");
+        worker->queueSongbookRequest(3, -1, "Request singer", 0, 1, -2);
+        worker->queueSongbookRequest(4, 2, {}, 0, 1, 3);
+        worker->queueSongbookRequest(5, 999, {}, 0, 1, 0);
+        worker->queueSongbookRequest(6, -1, "Missing song", 0, 999, 0);
+        QCOMPARE(saved.size(), 6);
+        QVERIFY(saved.at(2).at(1).toBool());
+        QVERIFY(saved.at(3).at(1).toBool());
+        QVERIFY(!saved.at(4).at(1).toBool());
+        QVERIFY(!saved.at(5).at(1).toBool());
+        QCOMPARE(value("SELECT COUNT(*) FROM rotationsingers").toInt(), 4);
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs").toInt(), 5);
+        QCOMPARE(value("SELECT keychg FROM queuesongs JOIN rotationsingers ON singer = singerid "
+                       "WHERE name = 'Request singer' AND song = 1").toInt(), -2);
+        QCOMPARE(value("SELECT keychg FROM queuesongs WHERE singer = 2 AND song = 1 AND position = 2").toInt(), 3);
+    }
+
     void compoundWritesAndFailedBeginDoNotReportSuccess()
     {
         QSignalSpy errors(worker.get(), &DatabaseWorker::errorOccurred);

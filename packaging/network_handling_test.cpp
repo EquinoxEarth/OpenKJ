@@ -288,6 +288,7 @@ private slots:
         network.responses.append({valid});
         api.refreshRequests();
         const auto oldReply = network.latest;
+        const auto originalAccount = api.requestAccountRevision();
         settings->setRequestServerVenue(2);
         network.responses.append({R"({"command":"getRequests","requests":[]})"});
         api.refreshRequests();
@@ -298,9 +299,21 @@ private slots:
         QVERIFY(updates.last().isEmpty());
 
         network.responses.append({{}, 200, {}, QNetworkReply::RemoteHostClosedError});
-        api.removeRequest(9);
+        api.removeQueuedRequest(9, 1, originalAccount);
+        const auto removal = QJsonDocument::fromJson(network.payloads.last()).object();
+        QCOMPARE(removal.value("command").toString(), QString("deleteRequest"));
+        QCOMPARE(removal.value("venue_id").toInt(), 1);
+        QCOMPARE(removal.value("request_id").toInt(), 9);
         QTRY_COMPARE(failures.size(), 1);
         QVERIFY(failures.first().first().toString().contains("Scripted network error"));
+        QVERIFY(failures.first().first().toString().contains("The song was queued locally"));
+        QCOMPARE(updates.size(), 2);
+
+        const auto sent = network.payloads.size();
+        settings->setRequestServerUrl("https://other-songbook.example.test");
+        api.removeQueuedRequest(9, 1, originalAccount);
+        QCOMPARE(failures.size(), 2);
+        QCOMPARE(network.payloads.size(), sent);
     }
 
     void confirmedSongbookActionRefreshesAfterPendingPoll()

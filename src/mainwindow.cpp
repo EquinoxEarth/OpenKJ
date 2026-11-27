@@ -885,7 +885,12 @@ void MainWindow::setupConnections() {
     connect(ui->pushButtonTempoUp, &QPushButton::clicked, ui->spinBoxTempo, &QSpinBox::stepUp);
     connect(ui->pushButtonKeyDn, &QPushButton::clicked, ui->spinBoxKey, &QSpinBox::stepDown);
     connect(ui->pushButtonKeyUp, &QPushButton::clicked, ui->spinBoxKey, &QSpinBox::stepUp);
-    connect(requestsDialog.get(), &DlgRequests::addRequestSong, &m_qModel, &TableModelQueueSongs::songAddSlot);
+    connect(requestsDialog.get(), &DlgRequests::queueRequest, m_dbWorker, &DatabaseWorker::queueSongbookRequest);
+    connect(m_dbWorker, &DatabaseWorker::songbookRequestSaved, this, [this](quint64, bool committed, int singerId) {
+        if (committed && singerId >= 0 && singerId == m_qModel.getSingerId())
+            m_qModel.loadSinger(singerId);
+    });
+    connect(m_dbWorker, &DatabaseWorker::songbookRequestSaved, requestsDialog.get(), &DlgRequests::requestSaved);
     connect(&m_mediaBackendBm, &MediaBackend::stateChanged, this, &MainWindow::bmMediaStateChanged);
     connect(&m_mediaBackendBm, &MediaBackend::positionChanged, this, &MainWindow::bmMediaPositionChanged);
     connect(&m_mediaBackendBm, &MediaBackend::durationChanged, this, &MainWindow::bmMediaDurationChanged);

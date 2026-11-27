@@ -13,7 +13,7 @@ TableModelRequests::TableModelRequests(OKJSongbookAPI &songbookAPI, QObject *par
 }
 
 void TableModelRequests::requestsChanged(const OkjsRequests &requests) {
-    emit layoutAboutToBeChanged();
+    beginResetModel();
     m_requests.clear();
     for (const auto &request : requests) {
         int index = request.requestId;
@@ -24,7 +24,7 @@ void TableModelRequests::requestsChanged(const OkjsRequests &requests) {
         int key = request.key;
         m_requests << Request(index, singer, artist, title, reqtime, key);
     }
-    emit layoutChanged();
+    endResetModel();
 }
 
 int TableModelRequests::rowCount(const QModelIndex &parent) const {

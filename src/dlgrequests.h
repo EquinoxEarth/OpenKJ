@@ -3,6 +3,7 @@
 
 #include <QDialog>
 #include <QItemSelection>
+#include <optional>
 #include "src/models/tablemodelrequests.h"
 #include "src/models/tablemodelkaraokesongs.h"
 #include "src/models/tablemodelrotation.h"
@@ -26,7 +27,19 @@ private:
     TableModelKaraokeSongs dbModel;
     TableModelRotation &rotModel;
     QString rtClickFile;
-    int curRequestId;
+    struct PendingRequest {
+        quint64 submission;
+        int requestId;
+        int venueId;
+        quint64 accountRevision;
+        bool removeAfterSave;
+    };
+    std::optional<PendingRequest> pendingRequest;
+    quint64 nextSubmission = 0;
+    int selectedRequestId = -1;
+    bool resettingRequests = false;
+    void restoreRequestSelection();
+    void updateAddSongEnabled();
     QString curSelReqSinger;
     QTimer testTimer;
     std::shared_ptr<spdlog::logger> m_reqLogger;
@@ -42,9 +55,11 @@ public:
     ~DlgRequests();
 
 signals:
-    void addRequestSong(int songId, int singerId, int keyChg);
+    void queueRequest(quint64 submission, int singerId, const QString &newSinger, int positionHint,
+                      int songId, int keyChange);
 
 public slots:
+    void requestSaved(quint64 submission, bool committed);
     void databaseAboutToUpdate();
     void databaseUpdateComplete();
     void databaseSongAdded();

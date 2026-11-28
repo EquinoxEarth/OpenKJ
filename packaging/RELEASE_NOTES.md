@@ -1,45 +1,35 @@
-# OpenKJ 3.2.0
+# OpenKJ 3.3.0
 
-OpenKJ 3.2.0 is a stable release for Windows, Apple Silicon macOS and Linux. It adds a horizontal singer ticker, improves Rotation Display video backgrounds, creates Break Music playlists from library folders, and adds search to singer history. This changelog covers changes since 3.1.0.
+OpenKJ 3.3.0 is a stable release for Windows, Apple Silicon macOS, and Linux. Organize regular singers by venue, look up their history independently of the rotation, and switch either music player to mono without restarting the app. This release also fixes a startup hang and protects playlist edits and incoming Songbook requests. The changelog covers changes since 3.2.0.
 
 ## Downloads
 
 | Platform | Package | How to use it |
 | --- | --- | --- |
-| Windows x64 | `OpenKJ-3.2.0-windows-x64.msi` | Run the installer. |
-| Windows x64 | `OpenKJ-3.2.0-windows-x64.zip` | Extract the entire archive and run `openkj.exe` with the bundled DLLs and plugins in place. |
-| macOS Apple Silicon | `OpenKJ-3.2.0-macos-arm64.dmg` | Open the DMG and copy OpenKJ to Applications. The app is ad hoc signed and has no Apple notarization. |
-| Linux x86_64 | `OpenKJ-3.2.0-linux-x86_64.flatpak` | Install with `flatpak install --user ./OpenKJ-3.2.0-linux-x86_64.flatpak`, then launch with `flatpak run org.openkj.OpenKJ//stable`. The KDE runtime is available from Flathub. |
-| Fedora 44 x86_64 | `OpenKJ-3.2.0-linux-fedora44-x86_64-portable.tar.gz` | Extract the archive, install the Fedora dependencies listed in the included `LINUX_DEVELOPMENT.md`, and run `./run-openkj.sh`. |
+| Windows x64 | `OpenKJ-3.3.0-windows-x64.msi` | Run the installer. |
+| Windows x64 | `OpenKJ-3.3.0-windows-x64.zip` | Extract the entire archive and run `openkj.exe` with the bundled DLLs and plugins in place. |
+| macOS Apple Silicon | `OpenKJ-3.3.0-macos-arm64.dmg` | Open the DMG and copy OpenKJ to Applications. The app is ad hoc signed and has no Apple notarization. |
+| Linux x86_64 | `OpenKJ-3.3.0-linux-x86_64.flatpak` | Install with `flatpak install --user ./OpenKJ-3.3.0-linux-x86_64.flatpak`, then launch with `flatpak run org.openkj.OpenKJ//stable`. The KDE runtime is available from Flathub. |
+| Fedora 44 x86_64 | `OpenKJ-3.3.0-linux-fedora44-x86_64-portable.tar.gz` | Extract the archive, install the Fedora dependencies listed in the included `LINUX_DEVELOPMENT.md`, and run `./run-openkj.sh`. |
 
 The Windows packages are unsigned. Back up your OpenKJ data before upgrading. Each package has a SHA-256 checksum, and `SHA256SUMS` lists the checksums for all five downloads.
 
-## Horizontal singer ticker
+## Regular singers and venues
 
-- Choose **Settings → Rotation Display → Singer list style → Horizontal ticker** to scroll upcoming singers from right to left along the bottom. It includes every eligible singer in rotation order and honors the empty-singer setting. Paused singers are excluded. [`0c6a62ec`](https://github.com/EquinoxEarth/OpenKJ/commit/0c6a62ec)
-- The strip loops continuously and repeats short rotations across its width, including a single singer. Rounded cards use the existing text colour, accent colour, row opacity, and first-singer highlight, with padding before each number and after each name. [`0c6a62ec`](https://github.com/EquinoxEarth/OpenKJ/commit/0c6a62ec)
-- Lyrics and video are centered above the strip with margins that reveal the configured background. Now Singing stays above the lyrics and the optional rotation summary sits below the ticker. The vertical list is the default. Switching back restores its saved singer limit and left/right video position. [`0c6a62ec`](https://github.com/EquinoxEarth/OpenKJ/commit/0c6a62ec)
-- The ticker has its own cached rendering layer. Native macOS playback uses display refresh callbacks to present the ticker and background together. Other platforms use Qt's animation clock. [`0c6a62ec`](https://github.com/EquinoxEarth/OpenKJ/commit/0c6a62ec)
+- Create and edit venues in **Regular Singers**, assign a regular to one or several venues, and update those assignments at any time. Filter the list by venue or show only unassigned regulars. Enabling regular tracking now saves the singer immediately, and closing the venue manager returns focus to Regular Singers. [`28d85faa`](https://github.com/EquinoxEarth/OpenKJ/commit/28d85faa)
+- Give a venue an optional short tag. Tags appear in muted brackets beside regulars’ names in the Regular Singers list and the main rotation, so venue information is visible at a glance. Multiple tags are grouped together, and saved names still drive singer history and queue matching. [`d6ff149d`](https://github.com/EquinoxEarth/OpenKJ/commit/d6ff149d)
+- Include venue definitions and assignments when exporting regulars. Import restores venue information when the backup includes it, including optional tags. Backups without venues still import. [`474701a6`](https://github.com/EquinoxEarth/OpenKJ/commit/474701a6), [`d6ff149d`](https://github.com/EquinoxEarth/OpenKJ/commit/d6ff149d)
+- Right-click a regular and choose **View History** to open a separate window without adding them to the rotation. The window uses the main History tab’s sortable columns and search behavior, including progressive search when enabled. It also remembers its size and column widths. [`527454c4`](https://github.com/EquinoxEarth/OpenKJ/commit/527454c4)
 
-## Rotation Display video backgrounds
+## Karaoke and Break Music audio
 
-- Prepare frame conversion, scaling, cropping, and dimming on a worker thread. The display paints the prepared frame at the window's pixel size, reducing work on the UI thread as the window gets larger. Preparation keeps only the newest waiting frame and rejects obsolete results after changing backgrounds. [`0c6a62ec`](https://github.com/EquinoxEarth/OpenKJ/commit/0c6a62ec)
-- Video files up to **256 MiB** load into memory asynchronously and loop from that buffer. Larger files, read failures, and media backends that cannot play from the buffer fall back to file playback. The cache contains the compressed video file, with frames decoded during playback. [`0c6a62ec`](https://github.com/EquinoxEarth/OpenKJ/commit/0c6a62ec)
-- Hiding the Rotation Display pauses its background video and retains the source, cached bytes, and displayed frame. Reopening resumes playback and can show the retained frame immediately. Images continue to use a retained pixmap. These changes apply to the Rotation Display background. [`0c6a62ec`](https://github.com/EquinoxEarth/OpenKJ/commit/0c6a62ec)
+- **Downmix to Mono** now works independently for Karaoke and Break Music. Enable it in either Audio settings tab to combine the source channels into one signal. A stereo output receives that same mix on both channels. [`19ac8845`](https://github.com/EquinoxEarth/OpenKJ/commit/19ac8845)
+- Each toggle takes effect on the next track without restarting OpenKJ. A track already loaded keeps its audio mode through playback, pause, and resume. [`19ac8845`](https://github.com/EquinoxEarth/OpenKJ/commit/19ac8845)
 
-## Break Music playlists from folders
+## Startup and data reliability
 
-- Added **Break Music → Playlist → Create From Folder…** beside M3U import. Choose a folder to collect tracks already indexed in the Break Music library, including subfolders, in path order. The folder name is suggested for the playlist title. [`0eed3139`](https://github.com/EquinoxEarth/OpenKJ/commit/0eed3139)
-- Enter a new title or select an existing playlist to append to it. Repeated folder imports skip tracks already in the destination. A folder with no indexed matches produces a message and leaves playlist creation until tracks are available. [`0eed3139`](https://github.com/EquinoxEarth/OpenKJ/commit/0eed3139)
-- Imports run in the background using saved library records and save changes transactionally. The current playlist selection is preserved while Break Music is playing or paused. Appending to the active playlist preserves its current track and respects Stop After Current. [`0eed3139`](https://github.com/EquinoxEarth/OpenKJ/commit/0eed3139)
-- Folder matching treats punctuation literally and respects directory boundaries, including Unicode names. M3U import continues to support intentional repeated tracks. [`0eed3139`](https://github.com/EquinoxEarth/OpenKJ/commit/0eed3139)
-
-## Singer history search
-
-- Added **Search history** after the Double click dropdown at the bottom of History, with Clear immediately before Add to Queue. It matches artist, title, disc ID, and filename using case-insensitive search terms and the library's punctuation handling. [`bac03a9d`](https://github.com/EquinoxEarth/OpenKJ/commit/bac03a9d)
-- Results update as you type when progressive search is enabled. Press Enter to search when it is disabled. Clear and Escape restore full history and return focus to search. Switching singers clears the filter, while refreshing the same singer retains it. [`bac03a9d`](https://github.com/EquinoxEarth/OpenKJ/commit/bac03a9d)
-- Filtered and sorted results retain their song identity for preview, playback, and queue actions. Adding a history track preserves its saved key change. Queue and delete actions capture selected records before dialogs or model reloads can change row positions. [`bac03a9d`](https://github.com/EquinoxEarth/OpenKJ/commit/bac03a9d)
-
-## Release publishing
-
-- Resolve the fully qualified GitHub tag reference when validating a release candidate. The publisher checks the reviewed source commit and all asset checksums before publication. [`305b0758`](https://github.com/EquinoxEarth/OpenKJ/commit/305b0758)
+- Replaced the startup semaphore that could leave the app waiting indefinitely and bouncing in the macOS Dock. OpenKJ still protects the database from concurrent launches, and it can recover an abandoned instance lock after a force quit. [`51bcb3ed`](https://github.com/EquinoxEarth/OpenKJ/commit/51bcb3ed)
+- Keep a Songbook request available until the selected song is saved to the queue. Failed saves leave the request available for retry, and a refresh keeps the selected request by its ID when it is still present. [`725afb80`](https://github.com/EquinoxEarth/OpenKJ/commit/725afb80)
+- Save Break Music playlist edits as a single transaction. Reordering, shuffling, removing, and adding tracks use the saved playlist entries to preserve playback position where possible. Failed edits are reported without leaving a partial playlist update. [`128bf6f9`](https://github.com/EquinoxEarth/OpenKJ/commit/128bf6f9)
+- Protect regular singer history during renames and deletions. Confirmation dialogs retain the original singer record if rows move, and linked rotation and history renames are saved together. Failed edits preserve the existing records. [`757c09f7`](https://github.com/EquinoxEarth/OpenKJ/commit/757c09f7)
+- Recognize a regular already in rotation when their name differs only in capitalization. An exact name takes precedence when saved records would make a case-insensitive match ambiguous. [`bb139791`](https://github.com/EquinoxEarth/OpenKJ/commit/bb139791)

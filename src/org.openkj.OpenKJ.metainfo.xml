@@ -32,6 +32,11 @@
         <binary>openkj</binary>
     </provides>
     <releases>
+        <release version="3.3.0" date="2026-11-28" type="stable">
+            <description>
+                <p>Organize regular singers by venue and browse their histories without adding them to rotation. Downmix Karaoke and Break Music to mono on the next track. Improve startup recovery after a forced quit and protect Songbook requests, playlists, and singer history edits.</p>
+            </description>
+        </release>
         <release version="3.2.0" date="2026-11-26" type="stable">
             <description>
                 <p>Added a scrolling horizontal singer ticker, faster Rotation Display video backgrounds with an in-memory cache, playlists created from Break Music library folders, and progressive singer history search.</p>

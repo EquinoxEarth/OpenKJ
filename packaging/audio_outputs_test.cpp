@@ -1135,10 +1135,11 @@ int main(int argc, char **argv)
         const auto scanArchive = temporary.filePath("library.zip");
         require(QFile::copy(archivePath, scanArchive), "Cannot create library ZIP fixture");
         const auto missing = temporary.filePath("disconnected.mp4");
+        const auto unavailable = temporary.filePath("unavailable.zip");
         QSqlQuery query(library);
         require(query.exec("CREATE TABLE dbSongs (path TEXT NOT NULL)"), "Cannot create a test karaoke library");
         require(query.prepare("INSERT INTO dbSongs VALUES (?)"), "Cannot prepare a test karaoke library entry");
-        for (const auto &path : {scanArchive, cdgFilename, missing}) {
+        for (const auto &path : {scanArchive, cdgFilename, missing, unavailable}) {
             query.bindValue(0, path);
             require(query.exec(), "Cannot insert a test karaoke library entry");
         }
@@ -1150,20 +1151,42 @@ int main(int argc, char **argv)
             future.waitForFinished();
             require(future.resultCount() == 1 && future.result().error.isEmpty(),
                     "Background normalization must finish without a database error");
-            require(future.progressMaximum() == future.progressValue(), "Scan progress must reach the end of the pass");
-            return future.progressMaximum();
+            require(future.progressMaximum() == 4 && future.progressValue() == 4,
+                    "Scan progress must include every library row");
+            return future.result();
         };
-        require(scan() == 2, "Scan must count accessible, uncached karaoke audio");
+        const auto initialScan = scan();
+        require(initialScan.saved == 2 && initialScan.cached == 0 && initialScan.unavailable == 2,
+                "Scan must save new gains and report unavailable tracks separately");
         require(okj::cachedTrackGain(libraryPath, okj::TrackGainKey::fromFile(scanArchive)).has_value(),
                 "Library ZIP analysis must be saved against the archive");
         const auto companion = QFileInfo(cdgFilename).absoluteDir().filePath(QFileInfo(cdgFilename).completeBaseName() + ".wav");
         require(okj::cachedTrackGain(libraryPath, okj::TrackGainKey::fromFile(companion)).has_value(),
                 "Loose CDG analysis must be saved against its companion audio");
-        require(scan() == 0, "A subsequent scan must skip cached tracks");
+        const auto subsequentScan = scan();
+        require(subsequentScan.saved == 0 && subsequentScan.cached == 2 && subsequentScan.unavailable == 2,
+                "A subsequent scan must count cached tracks separately from unavailable tracks");
         require(QFile::copy(loud, missing), "Cannot restore the disconnected track");
-        require(scan() == 1, "A later scan must analyze a track that was previously disconnected");
+        const auto reconnectedScan = scan();
+        require(reconnectedScan.saved == 1 && reconnectedScan.cached == 2 && reconnectedScan.unavailable == 1,
+                "A later scan must analyze a track that was previously disconnected");
         require(okj::cachedTrackGain(libraryPath, okj::TrackGainKey::fromFile(missing)).has_value(),
                 "Scan must cache directly playable library files");
+
+        const auto cache = temporary.filePath("audio-normalization.sqlite");
+        const auto oldCache = temporary.filePath("previous-normalization.sqlite");
+        require(QFile::rename(cache, oldCache), "Cannot move the old normalization cache aside");
+        const auto rebuiltScan = scan();
+        require(rebuiltScan.saved == 3 && rebuiltScan.cached == 0 && rebuiltScan.unavailable == 1 &&
+                rebuiltScan.changed == 0 && rebuiltScan.failed == 0 && rebuiltScan.cacheFailures == 0,
+                "A fresh cache must rebuild using the existing library");
+        require(QFileInfo::exists(oldCache) && QFileInfo::exists(cache),
+                "Rebuilding must create a cache beside the library and preserve the moved cache");
+        for (const auto &path : {scanArchive, companion, missing}) {
+            require(okj::cachedTrackGain(libraryPath, okj::TrackGainKey::fromFile(path)).has_value(),
+                    "Rebuilt cache must contain the gains for every available track");
+        }
+
         require(query.prepare("INSERT INTO dbSongs VALUES (?)"), "Cannot prepare corrupt-track fixture");
         query.addBindValue(corrupt);
         require(query.exec(), "Cannot insert corrupt-track fixture");
@@ -1178,10 +1201,12 @@ int main(int argc, char **argv)
         require(!pausedScan.isFinished(), "Background scanning must wait during karaoke");
         scanControl->setPaused(false);
         pausedScan.waitForFinished();
-        require(pausedScan.result().failed == 1 && pausedScan.result().saved == 0,
-                "A failed decode must be reported separately from saved results");
+        require(pausedScan.resultCount() == 1 && pausedScan.progressMaximum() == 5 &&
+                pausedScan.progressValue() == 5, "Resuming a scan must check the full library");
+        const auto resumedScan = pausedScan.result();
+        require(resumedScan.failed == 1 && resumedScan.saved == 0 && resumedScan.cached == 3 &&
+                resumedScan.unavailable == 1, "A failed decode must be reported separately from other results");
 
-        const auto cache = temporary.filePath("audio-normalization.sqlite");
         const auto generation = okj::trackGainCacheGeneration();
         require(okj::clearTrackGainCache(libraryPath).isEmpty(), "Could not clear the normalization cache");
         require(okj::cacheTrackGain(libraryPath, archiveKey, 0.5, generation) == okj::GainCacheWrite::Stale,

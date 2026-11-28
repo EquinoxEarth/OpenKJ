@@ -103,60 +103,68 @@ void okj::scanLibraryTrackGains(QPromise<LibraryNormalizationResult> &promise, Q
         return;
     }
 
-    QList<TrackGainKey> pending, batch;
-    constexpr int batchSize = 64;
-    const auto collect = [&] {
-        const auto uncached = uncachedTrackGains(libraryPath, batch);
-        result.skipped += batch.size() - uncached.size();
-        pending.append(uncached);
-        batch.clear();
-    };
-    for (const auto &path : paths) {
-        if (!waitForKaraoke())
-            return;
-        const auto source = TrackGainKey::fromFile(path);
-        const auto key = !source.path.isEmpty() && path.endsWith(".cdg", Qt::CaseInsensitive)
-            ? TrackGainKey::fromFile(findMatchingAudioFile(path)) : source;
-        if (key.path.isEmpty())
-            ++result.skipped;
-        else
-            batch.append(key);
-        if (batch.size() == batchSize)
-            collect();
-    }
-    if (!batch.isEmpty())
-        collect();
-
-    promise.setProgressRange(0, static_cast<int>(pending.size()));
+    promise.setProgressRange(0, static_cast<int>(paths.size()));
+    // Start filling a cold cache before checking every file on disk. Keep
+    // the pending audio keys bounded and close the library reader before decoding.
+    constexpr qsizetype batchSize = 64;
+    QList<TrackGainKey> batch;
+    batch.reserve(batchSize);
     int processed = 0;
-    while (processed < pending.size()) {
-        const auto &key = pending[processed];
+    for (qsizetype index = 0; index < paths.size();) {
         if (!waitForKaraoke() || cacheGeneration != trackGainCacheGeneration())
             return;
-        if (cachedTrackGain(libraryPath, key)) {
-            ++result.skipped;
-        } else if (TrackGainKey::fromFile(key.path) != key) {
-            ++result.skipped;
-        } else {
-            const auto interrupted = control->beginTrack();
-            if (!interrupted)
-                continue;
-            const auto analysis = analyzeLibraryTrack(key, *interrupted);
-            if (interrupted->load())
-                continue;
-            if (analysis.gain) {
-                switch (cacheTrackGain(libraryPath, key, *analysis.gain, cacheGeneration)) {
-                case GainCacheWrite::Saved: ++result.saved; break;
-                case GainCacheWrite::Stale: ++result.skipped; break;
-                case GainCacheWrite::Failed: ++result.cacheFailures; break;
-                }
-            } else if (analysis.status == GainAnalysisStatus::TimedOut) {
-                ++result.timedOut;
-            } else {
-                ++result.failed;
-            }
+        const auto end = qMin(index + batchSize, paths.size());
+        const auto count = end - index;
+        batch.clear();
+        for (; index < end; ++index) {
+            if (!waitForKaraoke())
+                return;
+            const auto &path = paths[index];
+            const auto source = TrackGainKey::fromFile(path);
+            const auto key = !source.path.isEmpty() && path.endsWith(".cdg", Qt::CaseInsensitive)
+                ? TrackGainKey::fromFile(findMatchingAudioFile(path)) : source;
+            if (key.path.isEmpty())
+                ++result.unavailable;
+            else
+                batch.append(key);
         }
-        promise.setProgressValue(++processed);
+
+        const auto pending = uncachedTrackGains(libraryPath, batch);
+        result.cached += batch.size() - pending.size();
+        processed += static_cast<int>(count - pending.size());
+        promise.setProgressValue(processed);
+
+        qsizetype pendingIndex = 0;
+        while (pendingIndex < pending.size()) {
+            if (!waitForKaraoke() || cacheGeneration != trackGainCacheGeneration())
+                return;
+            const auto &key = pending[pendingIndex];
+            if (cachedTrackGain(libraryPath, key)) {
+                ++result.cached;
+            } else if (TrackGainKey::fromFile(key.path) != key) {
+                ++result.changed;
+            } else {
+                const auto interrupted = control->beginTrack();
+                if (!interrupted)
+                    continue;
+                const auto analysis = analyzeLibraryTrack(key, *interrupted);
+                if (interrupted->load())
+                    continue;
+                if (analysis.gain) {
+                    switch (cacheTrackGain(libraryPath, key, *analysis.gain, cacheGeneration)) {
+                    case GainCacheWrite::Saved: ++result.saved; break;
+                    case GainCacheWrite::Stale: ++result.changed; break;
+                    case GainCacheWrite::Failed: ++result.cacheFailures; break;
+                    }
+                } else if (analysis.status == GainAnalysisStatus::TimedOut) {
+                    ++result.timedOut;
+                } else {
+                    ++result.failed;
+                }
+            }
+            ++pendingIndex;
+            promise.setProgressValue(++processed);
+        }
     }
     promise.addResult(result);
 }

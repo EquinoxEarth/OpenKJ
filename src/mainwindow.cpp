@@ -3710,7 +3710,7 @@ void MainWindow::startLibraryNormalization()
     m_normalizationResult = {};
     auto *watcher = new QFutureWatcher<okj::LibraryNormalizationResult>(this);
     const auto updateProgress = [this, watcher, control] {
-        if (m_libraryNormalizationControl != control)
+        if (m_libraryNormalizationControl != control || watcher->progressMaximum() <= 0)
             return;
         m_normalizationSelecting = false;
         m_normalizationRemaining = watcher->progressMaximum() - watcher->progressValue();
@@ -3725,8 +3725,15 @@ void MainWindow::startLibraryNormalization()
         m_libraryNormalizationControl.reset();
         if (watcher->future().resultCount()) {
             m_normalizationResult = watcher->result();
-            if (!m_normalizationResult.error.isEmpty())
-                m_logger->warn("Library normalization scan failed: {}", m_normalizationResult.error.toStdString());
+            const auto &scan = m_normalizationResult;
+            if (!scan.error.isEmpty()) {
+                m_logger->warn("Library normalization scan failed: {}", scan.error.toStdString());
+            } else {
+                m_logger->info("Library normalization finished: saved={}, cached={}, unavailable={}, changed={}, "
+                               "decodeFailed={}, timedOut={}, cacheFailures={}",
+                               scan.saved, scan.cached, scan.unavailable, scan.changed,
+                               scan.failed, scan.timedOut, scan.cacheFailures);
+            }
         }
         updateDatabaseStatus();
     });
@@ -3768,8 +3775,8 @@ void MainWindow::updateDatabaseStatus() {
         stage = tr("Stage: Normalization |");
         m_labelDatabaseStatus.setText(m_normalizationKaraokeBusy ? tr("Database: Paused for karaoke") :
             m_normalizationSelecting ? tr("Database: Finding tracks…") :
-            tr("Database: %1 remaining").arg(QLocale().toString(qMax(qint64(0), m_normalizationRemaining))));
-        m_labelDatabaseStatus.setToolTip(tr("Analyzing audio levels for the karaoke library."));
+            tr("Database: %1 remaining to check").arg(QLocale().toString(qMax(qint64(0), m_normalizationRemaining))));
+        m_labelDatabaseStatus.setToolTip(tr("Checking karaoke tracks and saving audio levels for tracks that need analysis."));
     } else if (!m_normalizationResult.error.isEmpty()) {
         m_labelDatabaseStatus.setText(tr("Database: Normalization scan failed"));
         m_labelDatabaseStatus.setToolTip(m_normalizationResult.error);
@@ -3790,15 +3797,18 @@ void MainWindow::updateDatabaseStatus() {
             m_labelDatabaseStatus.setText(tr("Database: Duration scan failed"));
             break;
         case DurationScanState::Idle:
-            m_labelDatabaseStatus.setText(m_normalizationResult.failed || m_normalizationResult.timedOut ||
+            m_labelDatabaseStatus.setText(m_normalizationResult.unavailable || m_normalizationResult.changed ||
+                m_normalizationResult.failed || m_normalizationResult.timedOut ||
                 m_normalizationResult.cacheFailures ? tr("Database: Normalization incomplete") : tr("Database: Ready"));
             break;
         }
         auto details = m_durationScanError.isEmpty() ? summary : m_durationScanError + "\n" + summary;
         const auto &scan = m_normalizationResult;
-        if (scan.saved || scan.skipped || scan.failed || scan.timedOut || scan.cacheFailures) {
-            details += "\n" + tr("Normalization: %L1 saved, %L2 skipped, %L3 could not decode, %L4 timed out, %L5 cache writes failed.")
-                .arg(scan.saved).arg(scan.skipped).arg(scan.failed).arg(scan.timedOut).arg(scan.cacheFailures);
+        if (scan.saved || scan.cached || scan.unavailable || scan.changed || scan.failed || scan.timedOut || scan.cacheFailures) {
+            details += "\n" + tr("Normalization: %L1 saved, %L2 already cached, %L3 unavailable, %L4 changed during scan, "
+                                 "%L5 could not decode, %L6 timed out, %L7 cache writes failed.")
+                .arg(scan.saved).arg(scan.cached).arg(scan.unavailable).arg(scan.changed)
+                .arg(scan.failed).arg(scan.timedOut).arg(scan.cacheFailures);
         }
         m_labelDatabaseStatus.setToolTip(details);
     }

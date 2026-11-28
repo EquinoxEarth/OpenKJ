@@ -9,7 +9,7 @@
 
 namespace okj {
 struct LibraryNormalizationResult {
-    qsizetype saved{}, skipped{}, failed{}, timedOut{}, cacheFailures{};
+    qsizetype saved{}, cached{}, unavailable{}, changed{}, failed{}, timedOut{}, cacheFailures{};
     QString error;
 };
 

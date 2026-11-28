@@ -852,14 +852,12 @@ void DlgSettings::on_checkBoxDownmix_toggled(bool checked) {
     if (!m_pageSetupDone)
         return;
     m_settings.setAudioDownmix(checked);
-    emit audioDownmixChanged(checked);
 }
 
 void DlgSettings::on_checkBoxDownmixBm_toggled(bool checked) {
     if (!m_pageSetupDone)
         return;
     m_settings.setAudioDownmixBm(checked);
-    emit audioDownmixChangedBm(checked);
 }
 
 void DlgSettings::on_comboBoxDevice_currentIndexChanged(int index) {

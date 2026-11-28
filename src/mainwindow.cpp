@@ -665,8 +665,6 @@ void MainWindow::loadSettings() {
     m_mediaBackendKar.setUseSilenceDetection(m_settings.audioDetectSilence());
     m_mediaBackendBm.setUseFader(m_settings.audioUseFaderBm());
     m_mediaBackendBm.setUseSilenceDetection(m_settings.audioDetectSilenceBm());
-    m_mediaBackendKar.setDownmix(m_settings.audioDownmix());
-    m_mediaBackendBm.setDownmix(m_settings.audioDownmixBm());
     m_settings.restoreWindowState(requestsDialog.get());
     m_settings.restoreWindowState(dbDialog.get());
     m_settings.restoreSplitterState(ui->splitter);
@@ -1842,8 +1840,6 @@ void MainWindow::actionSettingsTriggered() {
     connect(settingsDialog, &DlgSettings::audioUseFaderChangedBm, &m_mediaBackendBm, &MediaBackend::setUseFader);
     connect(settingsDialog, &DlgSettings::audioSilenceDetectChangedBm, &m_mediaBackendBm,
             &MediaBackend::setUseSilenceDetection);
-    connect(settingsDialog, &DlgSettings::audioDownmixChanged, &m_mediaBackendKar, &MediaBackend::setDownmix);
-    connect(settingsDialog, &DlgSettings::audioDownmixChangedBm, &m_mediaBackendBm, &MediaBackend::setDownmix);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_itemDelegatePlSongs, &ItemDelegatePlaylistSongs::resizeIconsForFont);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_qDelegate, &ItemDelegateQueueSongs::resizeIconsForFont);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_rotDelegate, &ItemDelegateRotation::resizeIconsForFont);

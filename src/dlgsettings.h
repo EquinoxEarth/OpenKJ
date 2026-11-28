@@ -83,8 +83,6 @@ signals:
     void audioUseFaderChangedBm(bool);
     void audioSilenceDetectChanged(bool);
     void audioSilenceDetectChangedBm(bool);
-    void audioDownmixChanged(bool);
-    void audioDownmixChangedBm(bool);
     void applicationFontChanged(const QFont &font);
 
     void alertTxtColorChanged(QColor color);

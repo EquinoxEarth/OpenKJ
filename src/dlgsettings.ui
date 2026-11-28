@@ -127,7 +127,7 @@
                 <item>
                  <widget class="QCheckBox" name="checkBoxDownmix">
                   <property name="text">
-                   <string>Downmix to mono (requires restart)</string>
+                   <string>Downmix to mono (applies on next track)</string>
                   </property>
                  </widget>
                 </item>
@@ -347,7 +347,7 @@
                 <item>
                  <widget class="QCheckBox" name="checkBoxDownmixBm">
                   <property name="text">
-                   <string>Downmix to mono (requires restart)</string>
+                   <string>Downmix to mono (applies on next track)</string>
                   </property>
                  </widget>
                 </item>

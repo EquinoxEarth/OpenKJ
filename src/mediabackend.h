@@ -131,6 +131,8 @@ private:
     GstElement *m_audioSink{nullptr};
     GstElement *m_volumeElement{nullptr};
     GstElement *m_audioBin{nullptr};
+    GstElement *m_downmixFilter{nullptr};
+    bool m_downmixEnabled{false};
 
     std::atomic<bool> m_hasVideo{false};
     bool m_videoEnabled{true};
@@ -192,11 +194,11 @@ private:
 
     bool m_silenceDetect{false};
     bool m_silenceDetectedEmitted{false};
-    bool m_isMonoInitialized{false};
     qint64 m_cdgLastDrawPosMs{0};
     qint64 m_lastDuration{-1};
 
     void setupPipeline();
+    void applyDownmix();
     bool setupCdgPipeline(const QString &cdgPath);
     bool seekCdg(qint64 positionMs);
     void destroyCdgPipeline();
@@ -277,7 +279,6 @@ public slots:
     void fadeIn(const bool &waitForFade = true);
     void setUseFader(const bool &fade) { m_fade = fade; }
     void setUseSilenceDetection(const bool &enabled) { m_silenceDetect = enabled; }
-    void setDownmix(const bool &enabled);
     void setTempo(const int &percent);
     void setMplxMode(const int &mode);
     void setEqBypass(const bool &m_bypass);

@@ -225,12 +225,33 @@ void MediaBackend::setupPipeline() {
         m_volumeElement && outputConvert && outputResample && m_audioSink) {
         gst_bin_add_many(GST_BIN(m_audioBin), m_pitch, m_scaleTempo, m_eq, m_panorama,
                          m_volumeElement, outputConvert, outputResample, m_audioSink, nullptr);
+
+        auto *outputStage = outputConvert;
+        if (m_type == Karaoke || m_type == BackgroundMusic) {
+            // Downmix after the recording tap. The output converter can send
+            // the resulting mono signal to both channels of a stereo device.
+            outputStage = gst_element_factory_make("audioconvert", "mono_convert");
+            m_downmixFilter = gst_element_factory_make("capsfilter", "downmix_caps");
+            if (!outputStage || !m_downmixFilter) {
+                gst_clear_object(&outputStage);
+                gst_clear_object(&m_downmixFilter);
+                m_logger->error("{} Failed to create downmix elements", m_loggingPrefix);
+                return;
+            }
+            gst_bin_add_many(GST_BIN(m_audioBin), outputStage, m_downmixFilter, nullptr);
+            if (!gst_element_link_many(outputStage, m_downmixFilter, outputConvert, nullptr)) {
+                m_logger->error("{} Failed to link mono converter", m_loggingPrefix);
+                m_downmixFilter = nullptr;
+                return;
+            }
+        }
         if (!gst_element_link_many(m_pitch, m_scaleTempo, m_eq, m_panorama,
-                                   m_volumeElement, outputConvert, outputResample, m_audioSink, nullptr)) {
+                                   m_volumeElement, outputStage, nullptr) ||
+            !gst_element_link_many(outputConvert, outputResample, m_audioSink, nullptr)) {
             m_logger->error("{} Failed to link audio output elements", m_loggingPrefix);
             return;
         }
-        
+
         GstPad *pad = gst_element_get_static_pad(m_pitch, "sink");
         gst_element_add_pad(m_audioBin, gst_ghost_pad_new("sink", pad));
         gst_object_unref(pad);
@@ -239,6 +260,22 @@ void MediaBackend::setupPipeline() {
     } else {
         m_logger->error("{} Failed to create audio elements", m_loggingPrefix);
     }
+}
+
+void MediaBackend::applyDownmix()
+{
+    if (!m_downmixFilter)
+        return;
+    const bool enabled = m_type == Karaoke ? m_settings.audioDownmix() : m_settings.audioDownmixBm();
+    if (enabled == m_downmixEnabled)
+        return;
+
+    // Called only after stopping for new media, before GStreamer negotiates audio.
+    auto *caps = enabled ? gst_caps_new_simple("audio/x-raw", "channels", G_TYPE_INT, 1, nullptr)
+                         : gst_caps_new_any();
+    g_object_set(m_downmixFilter, "caps", caps, nullptr);
+    gst_caps_unref(caps);
+    m_downmixEnabled = enabled;
 }
 
 bool MediaBackend::setupCdgPipeline(const QString &cdgPath)
@@ -1158,6 +1195,7 @@ void MediaBackend::setMedia(const QString &filename) {
     }
     m_silenceDetectedEmitted = false;
     rawStop();
+    applyDownmix();
     m_normalizationPath.clear();
     m_normalizationKey = (m_type == Karaoke || m_type == BackgroundMusic)
         ? okj::TrackGainKey::fromFile(filename) : okj::TrackGainKey{};
@@ -1260,6 +1298,7 @@ void MediaBackend::setMediaCdg(const QString &cdgFilename, const QString &audioF
     }
     m_silenceDetectedEmitted = false;
     rawStop();
+    applyDownmix();
     m_normalizationPath.clear();
     m_normalizationKey = {};
     if (m_type == Karaoke || m_type == BackgroundMusic)
@@ -1969,8 +2008,4 @@ void MediaBackend::updateAudioFilters() {
             actualGain
         );
     }
-}
-
-void MediaBackend::setDownmix(const bool &enabled) {
-    // left empty
 }

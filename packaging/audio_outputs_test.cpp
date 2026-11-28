@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 #include <spdlog/sinks/callback_sink.h>
 #include <zip.h>
 
@@ -50,6 +51,21 @@ static QStringList created;
 static std::atomic_int silentPreviewBuffers{0};
 static std::atomic_int audiblePreviewBuffers{0};
 static std::atomic_int selectedOutputOpens{0};
+
+struct StereoCapture {
+    struct Peaks {
+        int left{0};
+        int right{0};
+        int difference{0};
+    };
+    static constexpr gsize framesPerSecond = 48000;
+    static constexpr gsize margin = framesPerSecond / 4;
+    Peaks leftTone;
+    Peaks rightTone;
+    gsize frames{0};
+    std::atomic_bool complete{false};
+};
+static StereoCapture *nextStereoCapture{nullptr};
 
 // Match the CoreAudio sink lifecycle without needing a physical output.
 struct TestAudioSink { GstBin parent; gchar *deviceId; };
@@ -95,6 +111,27 @@ static void capturePreviewAudio(GstElement *, GstBuffer *buffer, GstPad *, gpoin
     ++(silent ? silentPreviewBuffers : audiblePreviewBuffers);
 }
 
+static void captureStereoAudio(GstElement *, GstBuffer *buffer, GstPad *, gpointer userData)
+{
+    auto &capture = *static_cast<StereoCapture *>(userData);
+    GstMapInfo data;
+    if (!gst_buffer_map(buffer, &data, GST_MAP_READ))
+        return;
+    for (gsize offset = 0; offset + 4 <= data.size; offset += 4, ++capture.frames) {
+        const gsize phase = capture.frames % StereoCapture::framesPerSecond;
+        if (phase < StereoCapture::margin || phase >= StereoCapture::framesPerSecond - StereoCapture::margin)
+            continue;
+        auto &peaks = capture.frames < StereoCapture::framesPerSecond ? capture.leftTone : capture.rightTone;
+        const int left = qFromLittleEndian<qint16>(data.data + offset);
+        const int right = qFromLittleEndian<qint16>(data.data + offset + 2);
+        peaks.left = std::max(peaks.left, std::abs(left));
+        peaks.right = std::max(peaks.right, std::abs(right));
+        peaks.difference = std::max(peaks.difference, std::abs(left - right));
+    }
+    gst_buffer_unmap(buffer, &data);
+    capture.complete = capture.frames >= 2 * StereoCapture::framesPerSecond - StereoCapture::margin;
+}
+
 static GstElement *createOutput(GstDevice *device, const gchar *name)
 {
     auto *displayName = gst_device_get_display_name(device);
@@ -108,7 +145,19 @@ static GstElement *createOutput(GstDevice *device, const gchar *name)
         g_signal_connect(sink, "handoff", G_CALLBACK(capturePreviewAudio), nullptr);
     }
     gst_bin_add(GST_BIN(output), sink);
-    auto *pad = gst_element_get_static_pad(sink, "sink");
+    auto *input = sink;
+    if (auto *capture = std::exchange(nextStereoCapture, nullptr)) {
+        auto *filter = gst_element_factory_make("capsfilter", nullptr);
+        auto *caps = gst_caps_from_string("audio/x-raw,format=S16LE,rate=48000,channels=2");
+        g_object_set(filter, "caps", caps, nullptr);
+        gst_caps_unref(caps);
+        gst_bin_add(GST_BIN(output), filter);
+        gst_element_link(filter, sink);
+        g_object_set(sink, "signal-handoffs", TRUE, "sync", FALSE, nullptr);
+        g_signal_connect(sink, "handoff", G_CALLBACK(captureStereoAudio), capture);
+        input = filter;
+    }
+    auto *pad = gst_element_get_static_pad(input, "sink");
     gst_element_add_pad(output, gst_ghost_pad_new("sink", pad));
     gst_object_unref(pad);
     return output;
@@ -316,6 +365,61 @@ static void checkStopAndVolume(const QString &filename, MediaBackend::MediaType 
         require(fader->state() == AudioFader::FadedOut,
                 "A break-music slider change must preserve automatic ducking");
         backend.rawStop();
+    }
+}
+
+static void checkDownmixToMono(const QString &stereoWave)
+{
+    Settings settings;
+    const bool savedKaraoke = settings.audioDownmix();
+    const bool savedBreakMusic = settings.audioDownmixBm();
+    const auto restore = qScopeGuard([&] {
+        settings.setAudioDownmix(savedKaraoke);
+        settings.setAudioDownmixBm(savedBreakMusic);
+        settings.sync();
+    });
+
+    for (auto type : {MediaBackend::Karaoke, MediaBackend::BackgroundMusic}) {
+        StereoCapture capture;
+        const auto clearCapture = qScopeGuard([] { nextStereoCapture = nullptr; });
+        nextStereoCapture = &capture;
+        MediaBackend backend(nullptr, "Mono downmix test", type);
+        backend.setAudioOutputDevice("Test Speakers");
+        require(!nextStereoCapture, "The mono test must use the fixed stereo output");
+        backend.setUseFader(false);
+        backend.setAudioNormalizationEnabled(false);
+        backend.setVolume(100);
+        for (bool expectedMono : {true, false}) {
+            settings.setAudioDownmix(type == MediaBackend::Karaoke ? expectedMono : !expectedMono);
+            settings.setAudioDownmixBm(type == MediaBackend::BackgroundMusic ? expectedMono : !expectedMono);
+            settings.sync();
+            capture.frames = 0;
+            capture.leftTone = {};
+            capture.rightTone = {};
+            capture.complete = false;
+            backend.setMedia(stereoWave);
+            backend.pause();
+            waitFor([&] { return backend.state() == MediaBackend::PausedState; }, 3000, "The test track must pause");
+            if (type == MediaBackend::Karaoke)
+                settings.setAudioDownmix(!expectedMono);
+            else
+                settings.setAudioDownmixBm(!expectedMono);
+            settings.sync();
+            backend.play();
+            waitFor([&] { return capture.complete.load(); }, 3000, "Both test tones must reach the output");
+            backend.rawStop();
+
+            if (expectedMono) {
+                require(capture.leftTone.difference <= 4 && capture.rightTone.difference <= 4,
+                        "Downmixed channels must carry the same audio");
+                require(capture.leftTone.left > 4500 && capture.rightTone.right > 4500,
+                        "The mono mix must contain contributions from both source channels");
+            } else {
+                require(capture.leftTone.left > 10500 && capture.leftTone.right <= 4 &&
+                        capture.rightTone.left <= 4 && capture.rightTone.right > 10500,
+                        "With downmix off, each stereo output must retain its original channel");
+            }
+        }
     }
 }
 
@@ -848,20 +952,31 @@ int main(int argc, char **argv)
         auto library = QSqlDatabase::addDatabase("QSQLITE");
         library.setDatabaseName(libraryPath);
         require(library.open(), "Cannot create temporary library database");
-        const auto makeTestWave = [](const QString &path, int amplitude, quint32 samples = 240000) {
+        const auto makeTestWave = [](const QString &path, int amplitude, quint32 samples = 240000,
+                                     int rightAmplitude = 0) {
             QFile file(path);
             require(file.open(QIODevice::WriteOnly), "Cannot create test audio");
             QDataStream wave(&file);
             wave.setByteOrder(QDataStream::LittleEndian);
+            const quint16 channels = rightAmplitude ? 2 : 1;
+            const quint16 frameBytes = channels * sizeof(qint16);
             wave.writeRawData("RIFF", 4);
-            wave << quint32(samples * 2 + 36);
+            wave << quint32(samples * frameBytes + 36);
             wave.writeRawData("WAVEfmt ", 8);
-            wave << quint32(16) << quint16(1) << quint16(1) << quint32(8000) << quint32(16000)
-                 << quint16(2) << quint16(16);
+            wave << quint32(16) << quint16(1) << channels << quint32(8000) << quint32(8000 * frameBytes)
+                 << frameBytes << quint16(16);
             wave.writeRawData("data", 4);
-            wave << quint32(samples * 2);
-            for (quint32 sample = 0; sample < samples; ++sample)
-                wave << qint16(amplitude * std::sin(2.0 * std::numbers::pi * 400.0 * sample / 8000));
+            wave << quint32(samples * frameBytes);
+            for (quint32 sample = 0; sample < samples; ++sample) {
+                const auto tone = std::sin(2.0 * std::numbers::pi * 400.0 * sample / 8000);
+                if (channels == 2) {
+                    const bool leftTone = sample < samples / 2;
+                    wave << qint16(leftTone ? amplitude * tone : 0)
+                         << qint16(leftTone ? 0 : rightAmplitude * tone);
+                } else {
+                    wave << qint16(amplitude * tone);
+                }
+            }
         };
         const auto filename = temporary.filePath("stop-volume.wav");
         const auto loud = temporary.filePath("loud café #1.wav");
@@ -918,6 +1033,9 @@ int main(int argc, char **argv)
         karaoke.rawStop();
         settings.setAudioOutputDevice("Test Speakers");
         settings.setAudioOutputDeviceBm("Test Speakers");
+        const auto stereoWave = temporary.filePath("stereo.wav");
+        makeTestWave(stereoWave, 12000, 16000, 12000);
+        checkDownmixToMono(stereoWave);
         checkStopAndVolume(filename, MediaBackend::Karaoke);
         checkStopAndVolume(filename, MediaBackend::BackgroundMusic);
         checkBreakMusicKaraokeHandoff(filename);

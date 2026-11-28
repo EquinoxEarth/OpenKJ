@@ -324,6 +324,11 @@ void DlgRegularSingers::on_tableViewRegulars_customContextMenuRequested(const QP
         return;
 
     QMenu contextMenu(this);
+    auto *viewHistory = contextMenu.addAction(tr("View History"), this, [this, singer] {
+        emit viewHistoryRequested(singer.historySingerId, singer.name);
+    });
+    viewHistory->setObjectName("actionViewRegularHistory");
+    contextMenu.addSeparator();
     contextMenu.addAction(tr("Rename"), this, [this, singer] { renameHistorySinger(singer); });
     if (ui->comboBoxVenueFilter->count() > 2)
         contextMenu.addAction(tr("Singer Venues…"), this, [this, singer] { editSingerVenues(singer); });

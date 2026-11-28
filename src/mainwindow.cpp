@@ -1,6 +1,8 @@
 #include <qglobal.h>
 #include "okjversion.h"
 #include "mainwindow.h"
+#include "dlgregularhistory.h"
+#include "historyview.h"
 #include "ui_mainwindow.h"
 #include <QMessageBox>
 #include <QProgressDialog>
@@ -510,11 +512,7 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
     m_rotModel.loadData();
     ui->comboBoxHistoryDblClick->addItems(QStringList{"Adds to queue", "Plays song"});
     ui->tabWidgetQueue->setCurrentIndex(0);
-    ui->tableViewHistory->setModel(&m_historySongsModel);
-    ui->tableViewHistory->hideColumn(0);
-    ui->tableViewHistory->hideColumn(1);
-    ui->tableViewHistory->hideColumn(2);
-    ui->tableViewHistory->sortByColumn(TableModelHistorySongs::TITLE, Qt::AscendingOrder);
+    okj::configureHistoryTable(ui->tableViewHistory, &m_historySongsModel);
     ui->comboBoxSearchType->addItems({QString("All"), QString("Artist"), QString("Title")});
     ui->tableViewDB->hideColumn(TableModelKaraokeSongs::COL_ID);
     ui->tableViewDB->hideColumn(TableModelKaraokeSongs::COL_FILENAME);
@@ -909,6 +907,21 @@ void MainWindow::setupConnections() {
             &m_rotModel, &TableModelRotation::refreshVenueTags);
     connect(&m_dlgRegularSingers.historySingersModel(), &TableModelHistorySingers::historySingersModified,
             &m_rotModel, &TableModelRotation::refreshVenueTags);
+    connect(&m_dlgRegularSingers, &DlgRegularSingers::viewHistoryRequested, this,
+            [this](int singerId, const QString &name) {
+        for (auto *dialog : m_dlgRegularSingers.findChildren<DlgRegularHistory *>()) {
+            if (dialog->singerId() != singerId || !dialog->isVisible())
+                continue;
+            dialog->reloadHistory(name);
+            if (dialog->isMinimized())
+                dialog->showNormal();
+            dialog->raise();
+            dialog->activateWindow();
+            return;
+        }
+        auto *dialog = new DlgRegularHistory(singerId, name, m_karaokeSongsModel, &m_dlgRegularSingers);
+        dialog->show();
+    });
     connect(&m_dlgRegularSingers, &DlgRegularSingers::rotationSingerRenamed, this,
             [this](int singerId, const QString &name) {
         if (ui->tableViewRotation->currentIndex().data(Qt::UserRole).toInt() == singerId) {
@@ -1090,23 +1103,8 @@ void MainWindow::setupConnections() {
     connect(ui->btnToggleCdgWindow, &QPushButton::toggled, cdgWindow.get(), &DlgCdg::setVisible);
     connect(ui->tableViewBmPlaylist, &QTableView::customContextMenuRequested, this,
             &MainWindow::tableViewBmPlaylistContextMenu);
-    const auto searchHistory = [this] {
-        m_historySongsModel.search(ui->lineEditHistorySearch->text());
-        ui->tableViewHistory->scrollToTop();
-    };
-    connect(ui->lineEditHistorySearch, &QLineEdit::textChanged, this, [this, searchHistory] {
-        if (m_settings.progressiveSearchEnabled())
-            searchHistory();
-    });
-    connect(ui->lineEditHistorySearch, &QLineEdit::returnPressed, this, searchHistory);
-    const auto clearHistorySearch = [this, searchHistory] {
-        const QSignalBlocker block(ui->lineEditHistorySearch);
-        ui->lineEditHistorySearch->clear();
-        searchHistory();
-        ui->lineEditHistorySearch->setFocus();
-    };
-    connect(ui->buttonClearHistorySearch, &QPushButton::clicked, this, clearHistorySearch);
-    connect(ui->lineEditHistorySearch, &CustomLineEdit::escapePressed, this, clearHistorySearch);
+    okj::connectHistorySearch(ui->lineEditHistorySearch, ui->buttonClearHistorySearch, ui->tableViewHistory,
+                              &m_historySongsModel, &m_settings);
     connect(ui->pushButtonHistoryPlay, &QPushButton::clicked, this, &MainWindow::buttonHistoryPlayClicked);
     connect(ui->pushButtonHistoryToQueue, &QPushButton::clicked, this, &MainWindow::buttonHistoryToQueueClicked);
     connect(ui->tableViewHistory, &QTableView::doubleClicked, this, &MainWindow::tableViewHistoryDoubleClicked);
@@ -3218,6 +3216,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (!m_settings.cdgWindowFullscreen())
         m_settings.saveWindowState(cdgWindow.get());
     m_settings.setShowCdgWindow(cdgWindow->isVisible());
+    for (auto *dialog : m_dlgRegularSingers.findChildren<DlgRegularHistory *>())
+        dialog->close();
     cdgWindow->setVisible(false);
     dlgSongShop->setVisible(false);
     requestsDialog->setVisible(false);
@@ -3479,37 +3479,7 @@ void MainWindow::autosizeQueueCols()
 
 void MainWindow::autosizeHistoryCols()
 {
-    auto *header =
-        ui->tableViewHistory->horizontalHeader();
-
-    // Use explicit widths rather than measuring hidden rows.
-    const struct {
-        int column;
-        int width;
-    } columns[] = {
-        {TableModelHistorySongs::LAST_SUNG, 155},
-        {TableModelHistorySongs::SUNG_COUNT, 95},
-        {TableModelHistorySongs::KEY_CHANGE, 90},
-        {TableModelHistorySongs::SONGID, 115}
-    };
-
-    for (const auto &column : columns) {
-        header->setSectionResizeMode(
-            column.column,
-            QHeaderView::Interactive
-        );
-        header->resizeSection(
-            column.column,
-            column.width
-        );
-    }
-
-    // Let artist and title share the remaining space, but remain resizable by the user.
-    okj::sizeFlexibleColumns(
-        ui->tableViewHistory,
-        TableModelHistorySongs::ARTIST,
-        TableModelHistorySongs::TITLE
-    );
+    okj::sizeHistoryColumns(ui->tableViewHistory);
 }
 
 void MainWindow::autosizeBmViews() {

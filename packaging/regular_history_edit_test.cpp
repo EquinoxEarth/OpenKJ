@@ -1,15 +1,20 @@
 #include "databaseschema.h"
+#include "dlgregularhistory.h"
 #include "dlgregularsingers.h"
 #include "regularvenuetags.h"
 
 #include <QAbstractButton>
+#include <QAction>
 #include <QApplication>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
 #include <QSqlDatabase>
@@ -136,6 +141,84 @@ private slots:
         queryValue("INSERT INTO historySingers (id, name) VALUES (13, 'ADA')");
         QVERIFY(!rotation.regularHistoryMatches("Ada", "ADA"));
         QVERIFY(rotation.regularHistoryMatches("Ada", "Ada"));
+    }
+
+    void browsingRegularHistoryKeepsTheSingerOutOfRotation()
+    {
+        queryValue("UPDATE historySongs SET title='Thunder', songid='A-1' WHERE historySinger=11");
+        queryValue("UPDATE historySongs SET title='Riley only' WHERE historySinger=12");
+        queryValue("INSERT INTO historySongs (historySinger, filepath, title) VALUES (11, '/zebra.zip', 'Zebra')");
+
+        TableModelRotation rotation;
+        TableModelKaraokeSongs library;
+        DlgRegularSingers regulars(&rotation);
+        regulars.regularsChanged();
+        regulars.show();
+        QSignalSpy historyRequested(&regulars, &DlgRegularSingers::viewHistoryRequested);
+        QSignalSpy singerAdded(&rotation, &TableModelRotation::requestAddSinger);
+        auto *regularsTable = regulars.findChild<QTableView *>("tableViewRegulars");
+        QVERIFY(regularsTable);
+        const auto clicked = regularsTable->model()->index(0, 1);
+        QCOMPARE(clicked.data().toString(), QString("Ada"));
+
+        QTimer::singleShot(0, &regulars, [&] {
+            if (auto *menu = regulars.findChild<QMenu *>()) {
+                if (auto *action = menu->findChild<QAction *>("actionViewRegularHistory"))
+                    action->trigger();
+                menu->close();
+            } else if (auto *popup = QApplication::activePopupWidget()) {
+                popup->close();
+            }
+        });
+        QVERIFY(QMetaObject::invokeMethod(&regulars, "on_tableViewRegulars_customContextMenuRequested",
+                                          Qt::DirectConnection, Q_ARG(QPoint, regularsTable->visualRect(clicked).center())));
+        QCOMPARE(historyRequested.size(), 1);
+        const auto &request = historyRequested.first();
+        QCOMPARE(request.at(0).toInt(), 11);
+        QCOMPARE(request.at(1).toString(), QString("Ada"));
+
+        Settings settings;
+        const auto restoreSearch = qScopeGuard([&settings, previous = settings.progressiveSearchEnabled()] {
+            settings.setProgressiveSearchEnabled(previous);
+        });
+        settings.setProgressiveSearchEnabled(true);
+
+        QPointer history = new DlgRegularHistory(request.at(0).toInt(), request.at(1).toString(), library, &regulars);
+        history->show();
+        QVERIFY(!history->isModal());
+        auto *table = history->findChild<QTableView *>("tableViewRegularHistory");
+        auto *search = history->findChild<QLineEdit *>("lineEditRegularHistorySearch");
+        auto *clear = history->findChild<QPushButton *>("buttonClearRegularHistorySearch");
+        QVERIFY(table && search && clear);
+        auto *model = table->model();
+        QCOMPARE(model->rowCount(), 2);
+        QVERIFY(table->isColumnHidden(TableModelHistorySongs::SINGER_ID));
+        const auto firstTitle = [model] { return model->index(0, TableModelHistorySongs::TITLE).data().toString(); };
+        QCOMPARE(firstTitle(), QString("Thunder"));
+        table->sortByColumn(TableModelHistorySongs::TITLE, Qt::DescendingOrder);
+        QCOMPARE(firstTitle(), QString("Zebra"));
+
+        search->setText("thunder a-1");
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(firstTitle(), QString("Thunder"));
+        clear->click();
+        QVERIFY(search->text().isEmpty());
+        QCOMPARE(model->rowCount(), 2);
+
+        settings.setProgressiveSearchEnabled(false);
+        search->setText("zebra");
+        QCOMPARE(model->rowCount(), 2);
+        QTest::keyClick(search, Qt::Key_Return);
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(firstTitle(), QString("Zebra"));
+        QTest::keyClick(search, Qt::Key_Escape);
+        QCOMPARE(model->rowCount(), 2);
+        QVERIFY(history->isVisible());
+        QCOMPARE(singerAdded.size(), 0);
+        QCOMPARE(queryValue("SELECT count(*) FROM rotationSingers").toInt(), 0);
+
+        history->close();
+        QTRY_VERIFY(history.isNull());
     }
 
     void changedRecordAndFailedDeleteKeepTheHistory()

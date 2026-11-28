@@ -35,6 +35,7 @@ public:
     TableModelHistorySingers& historySingersModel() { return m_historySingersModel; }
 
 signals:
+    void viewHistoryRequested(int singerId, const QString &name);
     void rotationSingerRenamed(int singerId, const QString &name);
 
 private slots:

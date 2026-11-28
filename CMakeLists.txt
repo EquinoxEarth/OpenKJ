@@ -126,6 +126,7 @@ set(SOURCE_FILES
         src/dlgdatabase.cpp
         src/dlgrequests.cpp
         src/dlgregularexport.cpp
+        src/dlgregularhistory.cpp
         src/dlgregularimport.cpp
         src/regularsimport.cpp
         src/dlgregularsingers.cpp
@@ -199,7 +200,9 @@ set(SOURCE_FILES
         src/dlgdatabase.h
         src/dlgrequests.h
         src/dlgregularexport.h
+        src/dlgregularhistory.h
         src/dlgregularimport.h
+        src/historyview.h
         src/regularpathmapping.h
         src/regularsimport.h
         src/dlgregularsingers.h
@@ -319,9 +322,11 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
     set_tests_properties(regulars-import PROPERTIES TIMEOUT 15)
     add_executable(openkj-regular-history-edit-test
         packaging/regular_history_edit_test.cpp src/databaseschema.cpp src/dlgregularsingers.cpp
-        src/dlgregularsingers.ui src/models/tablemodelhistorysingers.cpp
+        src/dlgregularsingers.ui src/dlgregularhistory.cpp src/customlineedit.cpp
+        src/models/tablemodelhistorysingers.cpp src/models/tablemodelhistorysongs.cpp src/models/tablemodelkaraokesongs.cpp
         src/models/tablemodelrotation.cpp src/okjtypes.cpp src/settings.cpp src/simplecrypt.cpp src/resources.qrc)
-    target_link_libraries(openkj-regular-history-edit-test PRIVATE Qt6::Test Qt6::Widgets Qt6::Sql Qt6::Svg spdlog::spdlog)
+    target_link_libraries(openkj-regular-history-edit-test PRIVATE Qt6::Test Qt6::Widgets Qt6::Sql
+        Qt6::Svg Qt6::Concurrent spdlog::spdlog)
     add_test(NAME regular-history-edit COMMAND openkj-regular-history-edit-test)
     set_tests_properties(regular-history-edit PROPERTIES TIMEOUT 20 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(openkj-song-edit-test packaging/song_edit_test.cpp src/songedit.cpp src/databaseschema.cpp)

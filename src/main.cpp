@@ -241,7 +241,12 @@ int main(int argc, char *argv[]) {
     QApplication::setFont(settings.applicationFont(), "QMenu");
     QApplication::setFont(settings.applicationFont(), "QAction");
 
-    // RunGuard seems to be broken by flatpak, ignore it if running in a flatpak sandbox
+    QCoreApplication::setOrganizationName("OpenKJ");
+    QCoreApplication::setOrganizationDomain("OpenKJ.org");
+    QCoreApplication::setApplicationName("OpenKJ");
+    const auto dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+
+    // Preserve the existing Flatpak exemption.
     logger->info("App dir path {}", QCoreApplication::applicationDirPath().toStdString());
     // Keep protection through the event loop and main-window teardown.
     std::unique_ptr<RunGuard> guard;
@@ -249,12 +254,21 @@ int main(int argc, char *argv[]) {
         logger->info("RunGuard disabled due to flatpak sandbox");
     } else {
         logger->debug("Checking for other instances");
-        guard = std::make_unique<RunGuard>("SharedMemorySingleInstanceProtectorOpenKJ");
-        if (!guard->tryToRun()) {
+        if (!dataDir.isEmpty() && QDir().mkpath(dataDir))
+            guard = std::make_unique<RunGuard>(QDir(dataDir).filePath("openkj.lock"));
+        if (!guard || !guard->tryToRun()) {
             QMessageBox msgBox;
-            msgBox.setText("OpenKJ is already running!");
-            msgBox.setInformativeText(
-                    "In order to protect the database, you can only run one instance of OpenKJ at a time.\nExiting now.");
+            if (guard && guard->error() == QLockFile::LockFailedError) {
+                msgBox.setText("OpenKJ is already running!");
+                msgBox.setInformativeText(
+                        "In order to protect the database, you can only run one instance of OpenKJ at a time.\nExiting now.");
+            } else {
+                logger->error("Could not lock the OpenKJ data directory: {}", dataDir.toStdString());
+                msgBox.setText(QObject::tr("OpenKJ could not lock its data directory."));
+                msgBox.setInformativeText(QObject::tr("Check that OpenKJ can write to this folder.\n%1")
+                                              .arg(QDir::toNativeSeparators(dataDir)));
+                msgBox.setTextFormat(Qt::PlainText);
+            }
             msgBox.setIcon(QMessageBox::Critical);
             msgBox.exec();
             return 1;
@@ -298,10 +312,6 @@ int main(int argc, char *argv[]) {
         logger->info("GStreamer initialization completed in {} ms", result.elapsedMs);
         QElapsedTimer startupTimer;
         startupTimer.start();
-        QCoreApplication::setOrganizationName("OpenKJ");
-        QCoreApplication::setOrganizationDomain("OpenKJ.org");
-        QCoreApplication::setApplicationName("OpenKJ");
-        const auto dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
         const auto path = dataDir.isEmpty() ? QString() : QDir(dataDir).filePath("openkj.sqlite");
         auto database = QSqlDatabase::addDatabase("QSQLITE");
         const auto error = path.isEmpty() ? QObject::tr("No application data directory is available.")

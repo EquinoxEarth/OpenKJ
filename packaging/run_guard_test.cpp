@@ -5,7 +5,6 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QUuid>
 #include <cstdio>
 #include <stdexcept>
 
@@ -39,10 +38,21 @@ int child(QCoreApplication &app, const QStringList &arguments)
     return app.exec();
 }
 
-void probe(const QString &key, int expectedExitCode)
+void startHolding(QProcess &process, const QString &lockPath, const QString &quitPath)
+{
+    process.start(QCoreApplication::applicationFilePath(), {"--hold", lockPath, quitPath});
+    require(process.waitForStarted(3000), "Cannot start holding process");
+    QByteArray output = process.readAllStandardOutput();
+    while (!output.contains("ready\n") && !output.contains("ready\r\n")) {
+        require(process.waitForReadyRead(3000), "Holding process did not enter its event loop");
+        output += process.readAllStandardOutput();
+    }
+}
+
+void probe(const QString &lockPath, int expectedExitCode)
 {
     QProcess process;
-    process.start(QCoreApplication::applicationFilePath(), {"--probe", key});
+    process.start(QCoreApplication::applicationFilePath(), {"--probe", lockPath});
     require(process.waitForStarted(3000), "Cannot start competing process");
     require(process.waitForFinished(3000), "Competing process did not exit");
     require(process.exitStatus() == QProcess::NormalExit && process.exitCode() == expectedExitCode,
@@ -60,22 +70,15 @@ int main(int argc, char **argv)
         return child(app, arguments);
 
     try {
-        // Unique IPC keys keep this check independent of any running OpenKJ.
-        const QString key = "OpenKJ-RunGuard-Test-" + QUuid::createUuid().toString();
         QTemporaryDir directory;
         require(directory.isValid(), "Cannot create isolated shutdown fixture");
+        const auto lockPath = directory.filePath("openkj.lock");
         const auto quitPath = directory.filePath("quit");
         QProcess first;
-        first.start(QCoreApplication::applicationFilePath(), {"--hold", key, quitPath});
-        require(first.waitForStarted(3000), "Cannot start first instance");
-        QByteArray output;
-        while (!output.contains("ready\n") && !output.contains("ready\r\n")) {
-            require(first.waitForReadyRead(3000), "First instance did not enter its event loop");
-            output += first.readAllStandardOutput();
-        }
-        probe(key, 1);
+        startHolding(first, lockPath, quitPath);
+        probe(lockPath, 1);
         // A rejected process must not release the first instance's protection.
-        probe(key, 1);
+        probe(lockPath, 1);
         require(first.state() == QProcess::Running, "First instance exited unexpectedly");
 
         QFile quitFile(quitPath);
@@ -84,9 +87,19 @@ int main(int argc, char **argv)
         require(first.waitForFinished(3000), "First instance did not shut down cleanly");
         require(first.exitStatus() == QProcess::NormalExit && first.exitCode() == 0,
                 "First instance failed during shutdown");
-        probe(key, 0);
-        probe(key, 0);
-        std::puts("RunGuard rejects concurrent instances and permits relaunch after clean exit");
+        probe(lockPath, 0);
+        require(!QFile::exists(lockPath), "Clean exits must release the instance lock");
+
+        QProcess interrupted;
+        startHolding(interrupted, lockPath, directory.filePath("quit-interrupted"));
+        probe(lockPath, 1);
+        interrupted.kill();
+        require(interrupted.waitForFinished(3000), "Holding process did not exit after being killed");
+        require(QFile::exists(lockPath), "Forced exit must leave an abandoned lock for the next launch");
+        probe(lockPath, 0);
+        require(!QFile::exists(lockPath), "The recovered instance must release the lock on exit");
+        probe(lockPath, 0);
+        std::puts("RunGuard rejects concurrent instances and permits relaunch after clean or forced exit");
     } catch (const std::exception &error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

@@ -1,26 +1,14 @@
-#include <QObject>
-#include <QSharedMemory>
-#include <QSystemSemaphore>
+#pragma once
 
+#include <QLockFile>
 
 class RunGuard
 {
-
 public:
-    RunGuard( const QString& key );
-    ~RunGuard();
-
-    bool isAnotherRunning();
+    explicit RunGuard(const QString &lockPath);
     bool tryToRun();
-    void release();
+    [[nodiscard]] QLockFile::LockError error() const { return m_lock.error(); }
 
 private:
-    const QString key;
-    const QString memLockKey;
-    const QString sharedmemKey;
-
-    QSharedMemory sharedMem;
-    QSystemSemaphore memLock;
-
-    Q_DISABLE_COPY( RunGuard )
+    QLockFile m_lock;
 };

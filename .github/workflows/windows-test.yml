@@ -96,6 +96,12 @@ jobs:
           # windeployqt deploys qwindows for the app; the headless check also
           # needs qoffscreen from the installed SDK's plugin directory.
           export QT_PLUGIN_PATH="$(qmake6 -query QT_INSTALL_PLUGINS)"
+          # windeployqt can copy GStreamer's DLL next to the test executables.
+          # Give that DLL the SDK plugin and scanner paths explicitly.
+          export GST_PLUGIN_SYSTEM_PATH_1_0="$(cygpath -w "$MINGW_PREFIX/lib/gstreamer-1.0")"
+          export GST_PLUGIN_SCANNER_1_0="$(cygpath -w "$MINGW_PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner.exe")"
+          export GST_REGISTRY_1_0="$(cygpath -w "$PWD/build-windows-dev/gst-test-registry.bin")"
+          gst-inspect-1.0 playbin
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/run_windows_checks.ps1
       - name: Stage self-contained Windows portable bundle
         run: python packaging/package_windows.py --prefix /ucrt64

@@ -82,6 +82,19 @@ QString readJson(QFile &file, Export &result)
                 result.venues.append(name);
             }
         }
+        if (object.contains("venueTags")) {
+            if (!object.value("venueTags").isObject())
+                return tr("The export contains an invalid venue tag list.");
+            const auto tags = object.value("venueTags").toObject();
+            for (auto it = tags.constBegin(); it != tags.constEnd(); ++it) {
+                const auto venue = venuesByName.value(it.key().trimmed().toCaseFolded());
+                const auto tag = it.value().toString().trimmed();
+                if (venue.isEmpty() || result.venueTags.contains(venue) || !it.value().isString() ||
+                    tag.contains(u'[') || tag.contains(u']') || tag.contains(u','))
+                    return tr("The export contains an invalid venue tag.");
+                result.venueTags.insert(venue, tag);
+            }
+        }
         singers = object.value("singers").toArray();
         const auto roots = object.value("roots").toObject();
         const QRegularExpression rootName("^[A-Za-z0-9_]+$");
@@ -242,43 +255,73 @@ QString matchSongs(QSqlDatabase &database, QList<Singer> &singers,
     return {};
 }
 
-QString importVenues(QSqlDatabase &database, const QStringList &venues, QHash<QString, int> &ids)
+QString importVenues(QSqlDatabase &database, const QStringList &venues, const QMap<QString, QString> &tags,
+                     QHash<QString, int> &ids, QStringList &warnings)
 {
     if (venues.isEmpty())
         return {};
 
     QSqlQuery lookup(database);
-    if (!lookup.exec("SELECT id, name FROM regularVenues"))
+    if (!lookup.exec("SELECT id, name, tag FROM regularVenues"))
         return lookup.lastError().text();
     QSet<QString> ambiguous;
+    QSet<int> taggedIds;
+    QHash<QString, QString> tagOwners;
     while (lookup.next()) {
-        const auto key = lookup.value(1).toString().toCaseFolded();
+        const int id = lookup.value(0).toInt();
+        const auto name = lookup.value(1).toString();
+        const auto key = name.toCaseFolded();
+        const auto tag = lookup.value(2).toString();
         if (ids.contains(key))
             ambiguous.insert(key);
-        ids.insert(key, lookup.value(0).toInt());
+        ids.insert(key, id);
+        if (!tag.isEmpty()) {
+            taggedIds.insert(id);
+            tagOwners.insert(tag.toCaseFolded(), name);
+        }
     }
     if (lookup.lastError().isValid())
         return lookup.lastError().text();
     lookup.finish();
 
-    QSqlQuery insert(database);
-    if (!insert.prepare("INSERT INTO regularVenues (name) VALUES (?)"))
+    QSqlQuery insert(database), update(database);
+    if (!insert.prepare("INSERT INTO regularVenues (name, tag) VALUES (?, ?)"))
         return insert.lastError().text();
+    if (!tags.isEmpty() && !update.prepare("UPDATE regularVenues SET tag = ? WHERE id = ?"))
+        return update.lastError().text();
     for (const auto &name : venues) {
         const auto key = name.toCaseFolded();
         if (ambiguous.contains(key))
             return tr("More than one local venue matches %1. Rename the duplicate venues before importing.").arg(name);
-        if (!ids.contains(key)) {
+        const int id = ids.value(key, -1);
+        // Retain a tag already configured on the destination venue.
+        auto tag = taggedIds.contains(id) ? QString{} : tags.value(name);
+        const auto tagKey = tag.toCaseFolded();
+        if (!tag.isEmpty() && tagOwners.contains(tagKey)) {
+            warnings.append(tr("%1 / Venue tag %2 is already used by %3. Set a different tag in Manage Venues.")
+                                .arg(name, tag, tagOwners.value(tagKey)));
+            tag.clear();
+        }
+        if (id == -1) {
             insert.bindValue(0, name);
+            insert.bindValue(1, tag.isEmpty() ? QStringLiteral("") : tag);
             if (!insert.exec())
                 return insert.lastError().text();
             ids.insert(key, insert.lastInsertId().toInt());
+        } else if (!tag.isEmpty()) {
+            update.bindValue(0, tag);
+            update.bindValue(1, id);
+            if (!update.exec())
+                return update.lastError().text();
         }
+        if (!tag.isEmpty())
+            tagOwners.insert(tagKey, name);
     }
     return {};
 }
 
-QString writeSingers(QSqlDatabase &database, const QList<Singer> &singers, bool legacy, const QStringList &venues)
+QString writeSingers(QSqlDatabase &database, const QList<Singer> &singers, bool legacy, const QStringList &venues,
+                     const QMap<QString, QString> &tags, QStringList &warnings)
 {
     if (!database.transaction())
         return database.lastError().text();
@@ -287,7 +330,7 @@ QString writeSingers(QSqlDatabase &database, const QList<Singer> &singers, bool 
             qWarning() << "Regular-singer import rollback failed:" << database.lastError().text();
     });
     QHash<QString, int> venueIds;
-    const auto venueError = importVenues(database, venues, venueIds);
+    const auto venueError = importVenues(database, venues, tags, venueIds, warnings);
     if (!venueError.isEmpty())
         return venueError;
     const QSet<QString> importedVenueNames(venues.cbegin(), venues.cend());
@@ -422,12 +465,12 @@ RegularsImport::Export RegularsImport::readExport(const QString &filename)
 
 RegularsImport::Result RegularsImport::importSingers(QSqlDatabase &database, QList<Singer> singers,
                                                       const QMap<QString, QString> &mappings, bool legacy,
-                                                      const QStringList &venues)
+                                                      const QStringList &venues, const QMap<QString, QString> &venueTags)
 {
     Result result;
     result.error = matchSongs(database, singers, mappings, legacy, result.warnings);
     if (result.error.isEmpty() && (!singers.isEmpty() || !venues.isEmpty())) {
-        result.error = writeSingers(database, singers, legacy, venues);
+        result.error = writeSingers(database, singers, legacy, venues, venueTags, result.warnings);
         if (result.error.isEmpty()) {
             result.imported = singers.size();
             result.venuesImported = venues.size();

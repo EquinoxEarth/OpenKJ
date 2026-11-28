@@ -19,6 +19,7 @@ TableModelRotation::TableModelRotation(QObject *parent)
     m_logger = spdlog::get("logger");
     resizeIconsForFont(m_settings.applicationFont());
     m_rotationTopSingerId = m_settings.lastRunRotationTopSingerId();
+    m_treatAllSingersAsRegulars = m_settings.treatAllSingersAsRegs();
 }
 
 QVariant TableModelRotation::headerData(int section, Qt::Orientation orientation, int role) const {
@@ -70,6 +71,17 @@ QVariant TableModelRotation::data(const QModelIndex &index, int role) const {
             return getTooltipData(index);
         case Qt::UserRole:
             return m_singers.at(index.row()).id;
+        case VenueTagRole:
+            if (index.column() == COL_NAME)
+                return venueTagForSinger(m_singers.at(index.row()));
+            return {};
+        case Qt::AccessibleTextRole:
+            if (index.column() == COL_NAME) {
+                const auto &singer = m_singers.at(index.row());
+                const auto tag = venueTagForSinger(singer);
+                return tag.isEmpty() ? singer.name : singer.name + u' ' + tag;
+            }
+            return {};
         case Qt::SizeHintRole:
             return getColumnSizeHint(index);
         case Qt::DecorationRole:
@@ -88,6 +100,35 @@ QVariant TableModelRotation::data(const QModelIndex &index, int role) const {
         default:
             return {};
     }
+}
+
+QString TableModelRotation::venueTagForSinger(const okj::RotationSinger &singer) const
+{
+    if (singer.regular || m_treatAllSingersAsRegulars)
+        return okj::venueTagForName(m_venueTags, singer.name);
+    return {};
+}
+
+void TableModelRotation::notifyVenueTagsChanged()
+{
+    if (!m_singers.empty()) {
+        emit dataChanged(index(0, COL_NAME), index(int(m_singers.size()) - 1, COL_NAME),
+                         {VenueTagRole, Qt::ToolTipRole, Qt::AccessibleTextRole});
+    }
+}
+
+void TableModelRotation::refreshVenueTags()
+{
+    m_venueTags = okj::regularVenueTagsByName();
+    notifyVenueTagsChanged();
+}
+
+void TableModelRotation::setTreatAllSingersAsRegulars(bool enabled)
+{
+    if (m_treatAllSingersAsRegulars == enabled)
+        return;
+    m_treatAllSingersAsRegulars = enabled;
+    notifyVenueTagsChanged();
 }
 
 QVariant TableModelRotation::getBackgroundRole(const QModelIndex &index) const {
@@ -167,6 +208,11 @@ QVariant TableModelRotation::getTooltipData(const QModelIndex &index) const {
     toolTipText += "\nTime Added: " + m_singers.at(index.row()).addTs.toString("h:mm a");
     if (totalWaitDuration > 0) {
         toolTipText += "\n" + getWaitTimeString(totalWaitDuration);
+    }
+    if (index.column() == COL_NAME) {
+        const auto tag = venueTagForSinger(singer);
+        if (!tag.isEmpty())
+            toolTipText += u'\n' + tr("Venue tags: %1").arg(tag);
     }
     return QString(toolTipText);
 }
@@ -338,7 +384,7 @@ void TableModelRotation::singerSetName(const int singerId, const QString &newNam
         if (singer.id == singerId) singer.name = newName;
     it->name = newName;
     emit dataChanged(this->index(it->position, COL_NAME), this->index(it->position, COL_NAME),
-                     QVector<int>{Qt::DisplayRole});
+                     {Qt::DisplayRole, VenueTagRole, Qt::ToolTipRole, Qt::AccessibleTextRole});
     emit requestRenameSinger(singerId, newName);
 }
 
@@ -392,6 +438,8 @@ void TableModelRotation::singerSetRegular(const int singerId, const bool isRegul
         it->regular = isRegular;
         emit dataChanged(this->index(it->position, COL_REGULAR), this->index(it->position, COL_REGULAR),
                          QVector<int>{Qt::DisplayRole});
+        emit dataChanged(this->index(it->position, COL_NAME), this->index(it->position, COL_NAME),
+                         {VenueTagRole, Qt::ToolTipRole, Qt::AccessibleTextRole});
     }
     emit requestSetSingerRegular(singerId, isRegular);
 }
@@ -583,6 +631,28 @@ void ItemDelegateRotation::resizeIconsForFont(const QFont &font) {
 
 void
 ItemDelegateRotation::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const {
+    if (index.column() == TableModelRotation::COL_NAME) {
+        const auto tag = index.data(TableModelRotation::VenueTagRole).toString();
+        if (!tag.isEmpty()) {
+            auto opt = setOptions(index, option);
+            const auto background = index.data(Qt::BackgroundRole).value<QColor>();
+            if (background.isValid())
+                opt.backgroundBrush = background;
+            const auto icon = decoration(opt, index.data(Qt::DecorationRole));
+            auto iconRect = rect(opt, index, Qt::DecorationRole);
+            auto textRect = rect(opt, index, Qt::DisplayRole);
+            QRect checkRect;
+            doLayout(opt, &checkRect, &iconRect, &textRect, false);
+            painter->save();
+            painter->setClipRect(opt.rect, Qt::IntersectClip);
+            drawBackground(painter, opt, index);
+            drawDecoration(painter, opt, iconRect, icon);
+            okj::drawVenueTaggedName(painter, opt, textRect, index.data().toString(), tag);
+            drawFocus(painter, opt, textRect);
+            painter->restore();
+            return;
+        }
+    }
     if (index.column() == TableModelRotation::COL_ID) {
         if (index.data(Qt::UserRole).toInt() == m_currentSinger) {
             int topPad = (option.rect.height() - m_curFontHeight) / 2;
@@ -613,6 +683,17 @@ ItemDelegateRotation::paint(QPainter *painter, const QStyleOptionViewItem &optio
         return;
     }
     QItemDelegate::paint(painter, option, index);
+}
+
+QSize ItemDelegateRotation::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    auto hint = QItemDelegate::sizeHint(option, index);
+    if (index.column() == TableModelRotation::COL_NAME) {
+        const auto tag = index.data(TableModelRotation::VenueTagRole).toString();
+        if (!tag.isEmpty())
+            hint.rwidth() += setOptions(index, option).fontMetrics.horizontalAdvance(u' ' + tag);
+    }
+    return hint;
 }
 
 void ItemDelegateRotation::setCurrentSinger(const int singerId) {

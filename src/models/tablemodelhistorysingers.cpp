@@ -1,5 +1,7 @@
 #include "tablemodelhistorysingers.h"
+#include "regularvenuetags.h"
 
+#include <QApplication>
 #include <QPainter>
 #include <QScopeGuard>
 #include <QSet>
@@ -7,6 +9,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QStyle>
 #include <QSvgRenderer>
 #include <stdexcept>
 
@@ -56,6 +59,14 @@ QVariant TableModelHistorySingers::data(const QModelIndex &index, int role) cons
         return {};
     if (role == Qt::FontRole) {
         return m_settings.applicationFont();
+    }
+    if (index.column() == 1 && (role == VenueTagSuffixRole || role == Qt::AccessibleTextRole || role == Qt::ToolTipRole)) {
+        const auto &singer = m_singers.at(index.row());
+        const auto suffix = m_venueTags.value(singer.historySingerId);
+        if (role == VenueTagSuffixRole)
+            return suffix;
+        if (!suffix.isEmpty())
+            return singer.name + ' ' + suffix;
     }
     if (role == Qt::TextAlignmentRole)
     {
@@ -137,9 +148,22 @@ void TableModelHistorySingers::loadSingers()
         m_logger->error("{} Unable to load regular singers: {}", m_loggingPrefix, error.what());
     }
 
+    auto venueTags = okj::regularVenueTagsBySingerId();
     beginResetModel();
     m_singers = std::move(singers);
+    m_venueTags = std::move(venueTags);
     endResetModel();
+}
+
+void TableModelHistorySingers::reloadVenueTags()
+{
+    auto venueTags = okj::regularVenueTagsBySingerId();
+    if (m_venueTags == venueTags)
+        return;
+    m_venueTags = std::move(venueTags);
+    if (!m_singers.empty())
+        emit dataChanged(index(0, 1), index(rowCount({}) - 1, 1),
+                         {VenueTagSuffixRole, Qt::AccessibleTextRole, Qt::ToolTipRole});
 }
 
 QString TableModelHistorySingers::writeRegularData(const std::function<QString(QSqlQuery &)> &write)
@@ -215,9 +239,9 @@ QList<TableModelHistorySingers::Venue> TableModelHistorySingers::venues(QString 
     QList<Venue> result;
     try {
         QSqlQuery query;
-        execute(query, "SELECT id, name FROM regularVenues ORDER BY name COLLATE NOCASE, id");
+        execute(query, "SELECT id, name, tag FROM regularVenues ORDER BY name COLLATE NOCASE, id");
         while (query.next())
-            result.append(Venue{query.value(0).toInt(), query.value(1).toString()});
+            result.append(Venue{query.value(0).toInt(), query.value(1).toString(), query.value(2).toString()});
         if (query.lastError().isValid())
             throw std::runtime_error(query.lastError().text().toStdString());
     } catch (const std::runtime_error &failure) {
@@ -248,28 +272,39 @@ QList<int> TableModelHistorySingers::singerVenueIds(int singerId, QString *error
     return result;
 }
 
-QString TableModelHistorySingers::saveVenue(const QString &name, int venueId)
+QString TableModelHistorySingers::saveVenue(const QString &name, int venueId, const QString &tag)
 {
     const auto trimmedName = name.trimmed();
+    auto trimmedTag = tag.trimmed();
+    if (trimmedTag.isNull())
+        trimmedTag = QStringLiteral("");
     if (trimmedName.isEmpty())
         return tr("Enter a name for the venue.");
     if (venueId < 0)
         return tr("This venue is no longer available.");
+    if (trimmedTag.contains('[') || trimmedTag.contains(']') || trimmedTag.contains(','))
+        return tr("Venue tags cannot contain square brackets or commas.");
 
     const auto error = writeRegularData([&](QSqlQuery &query) {
         if (nameInUse(query, "SELECT name FROM regularVenues WHERE id <> ?", venueId, trimmedName))
             return tr("A venue named %1 already exists. Choose a unique name.").arg(trimmedName);
+        if (!trimmedTag.isEmpty() &&
+            nameInUse(query, "SELECT tag FROM regularVenues WHERE id <> ?", venueId, trimmedTag))
+            return tr("The tag %1 is already used by another venue. Choose a unique tag.").arg(trimmedTag);
         if (venueId == 0) {
-            execute(query, "INSERT INTO regularVenues (name) VALUES (?)", {trimmedName});
+            execute(query, "INSERT INTO regularVenues (name, tag) VALUES (?, ?)", {trimmedName, trimmedTag});
         } else {
-            execute(query, "UPDATE regularVenues SET name = ? WHERE id = ?", {trimmedName, venueId});
+            execute(query, "UPDATE regularVenues SET name = ?, tag = ? WHERE id = ?", {trimmedName, trimmedTag, venueId});
             if (query.numRowsAffected() != 1)
                 return tr("This venue is no longer available.");
         }
         return QString{};
     });
-    if (error.isEmpty())
+    if (error.isEmpty()) {
+        reloadVenueTags();
         emit venuesChanged();
+        emit venueTagsChanged();
+    }
     return error;
 }
 
@@ -289,13 +324,14 @@ QString TableModelHistorySingers::deleteVenue(int venueId)
             m_venueFilter = 0;
         loadSingers();
         emit venuesChanged();
+        emit venueTagsChanged();
     }
     return error;
 }
 
 QString TableModelHistorySingers::setSingerVenues(const okj::HistorySinger &singer, const QList<int> &venueIds)
 {
-    return editHistory(singer, [&](QSqlQuery &query) {
+    const auto error = editHistory(singer, [&](QSqlQuery &query) {
         QSet<int> toAdd(venueIds.begin(), venueIds.end());
         QList<int> toRemove;
         execute(query, "SELECT venueId FROM regularVenueSingers WHERE singerId = ?", {singer.historySingerId});
@@ -318,6 +354,9 @@ QString TableModelHistorySingers::setSingerVenues(const okj::HistorySinger &sing
         }
         return QString{};
     }, false);
+    if (error.isEmpty())
+        emit venueTagsChanged();
+    return error;
 }
 
 void TableModelHistorySingers::setVenueFilter(int venueId)
@@ -404,6 +443,22 @@ void ItemDelegateHistorySingers::paint(QPainter *painter, const QStyleOptionView
     if (!index.isValid())
         return;
     switch (index.column()) {
+    case 1:
+    {
+        const auto suffix = index.data(TableModelHistorySingers::VenueTagSuffixRole).toString();
+        if (suffix.isEmpty())
+            return QItemDelegate::paint(painter, option, index);
+        auto nameOption = setOptions(index, option);
+        const auto name = index.data(Qt::DisplayRole).toString();
+        nameOption.text = name + ' ' + suffix;
+        nameOption.features |= QStyleOptionViewItem::HasDisplay;
+        const auto *style = nameOption.widget ? nameOption.widget->style() : QApplication::style();
+        const auto textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &nameOption, nameOption.widget);
+        nameOption.text.clear();
+        style->drawControl(QStyle::CE_ItemViewItem, &nameOption, painter, nameOption.widget);
+        okj::drawVenueTaggedName(painter, nameOption, textRect, name, suffix);
+        return;
+    }
     case 3:
     {
         int topPad = (option.rect.height() - m_curFontHeight) / 2;

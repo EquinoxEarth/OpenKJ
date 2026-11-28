@@ -189,9 +189,9 @@ void DlgRegularImport::on_pushButtonImport_clicked()
             ui->listWidgetRegulars->clearSelection();
             if (!result.warnings.isEmpty()) {
                 QMessageBox message(QMessageBox::Warning, tr("Regular singer import"),
-                    result.imported > 0
-                        ? tr("Import complete. Some songs were unavailable or could not be matched. See Details.")
-                        : tr("No singers were imported. Some songs were unavailable or could not be matched. See Details."),
+                    result.imported > 0 || result.venuesImported > 0
+                        ? tr("Import complete. Some items need attention. See Details.")
+                        : tr("No singers or venues were imported. See Details."),
                     QMessageBox::Ok, this);
                 message.setDetailedText(result.warnings.join('\n'));
                 message.exec();
@@ -206,13 +206,14 @@ void DlgRegularImport::on_pushButtonImport_clicked()
 
     const auto database = QSqlDatabase::database();
     watcher->setFuture(QtConcurrent::run([source = database.connectionName(), selected = std::move(selected),
-                                         mappings = std::move(mappings), legacy = m_export.legacy, venues = m_export.venues]() mutable {
+                                         mappings = std::move(mappings), legacy = m_export.legacy,
+                                         venues = m_export.venues, venueTags = m_export.venueTags]() mutable {
         const QString name = QUuid::createUuid().toString();
         const auto removeConnection = qScopeGuard([&name] { QSqlDatabase::removeDatabase(name); });
         auto workerDatabase = QSqlDatabase::cloneDatabase(source, name);
         if (!workerDatabase.open())
             return RegularsImport::Result{workerDatabase.lastError().text(), {}, 0};
-        return RegularsImport::importSingers(workerDatabase, std::move(selected), mappings, legacy, venues);
+        return RegularsImport::importSingers(workerDatabase, std::move(selected), mappings, legacy, venues, venueTags);
     }));
 }
 

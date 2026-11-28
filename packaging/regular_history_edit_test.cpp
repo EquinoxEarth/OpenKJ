@@ -1,11 +1,12 @@
 #include "databaseschema.h"
 #include "dlgregularsingers.h"
+#include "regularvenuetags.h"
 
 #include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QInputDialog>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
@@ -259,6 +260,44 @@ private slots:
                  QString("/ada.zip"));
     }
 
+    void venueTagsFollowAssignmentsWithoutChangingSingerNames()
+    {
+        TableModelHistorySingers model;
+        model.loadSingers();
+        QSignalSpy tagChanges(&model, &TableModelHistorySingers::venueTagsChanged);
+        QVERIFY(model.saveVenue("Legion", 0, " LEG ").isEmpty());
+        QVERIFY(model.saveVenue("Hotel", 0, "HTL").isEmpty());
+        QVERIFY(model.saveVenue("Untagged").isEmpty());
+        QVERIFY(!model.saveVenue("Duplicate", 0, "leg").isEmpty());
+        QVERIFY(!model.saveVenue("Invalid", 0, "[B, C]").isEmpty());
+        QCOMPARE(tagChanges.size(), 3);
+
+        const int legion = venueId(model, "Legion");
+        const int hotel = venueId(model, "Hotel");
+        const int untagged = venueId(model, "Untagged");
+        QVERIFY(legion > 0 && hotel > 0 && untagged > 0);
+        QCOMPARE(model.venues().at(1).tag, QString("LEG"));
+        QVERIFY(model.setSingerVenues(model.getSinger(11), {legion, hotel, untagged}).isEmpty());
+        QCOMPARE(tagChanges.size(), 4);
+        const auto name = model.index(0, 1);
+        QCOMPARE(name.data(Qt::DisplayRole).toString(), QString("Ada"));
+        QCOMPARE(name.data(TableModelHistorySingers::VenueTagSuffixRole).toString(), QString("[HTL, LEG]"));
+        QCOMPARE(name.data(Qt::AccessibleTextRole).toString(), QString("Ada [HTL, LEG]"));
+
+        QVERIFY(model.saveVenue("Hotel Lounge", hotel, "H").isEmpty());
+        QCOMPARE(tagChanges.size(), 5);
+        QCOMPARE(name.data(TableModelHistorySingers::VenueTagSuffixRole).toString(), QString("[H, LEG]"));
+        QVERIFY(model.saveVenue("Hotel Lounge", hotel, QString()).isEmpty());
+        QCOMPARE(name.data(TableModelHistorySingers::VenueTagSuffixRole).toString(), QString("[LEG]"));
+        QCOMPARE(model.singerVenueIds(11), (QList<int>{legion, hotel, untagged}));
+
+        QVERIFY(model.deleteVenue(legion).isEmpty());
+        QCOMPARE(tagChanges.size(), 7);
+        QVERIFY(model.index(0, 1).data(TableModelHistorySingers::VenueTagSuffixRole).toString().isEmpty());
+        QCOMPARE(model.getSinger(11).name, QString("Ada"));
+        QCOMPARE(queryValue("SELECT COUNT(*) FROM historySongs WHERE historySinger=11").toInt(), 1);
+    }
+
     void renameAndDeleteVenuesPreserveSharedHistory()
     {
         TableModelHistorySingers model;
@@ -396,6 +435,42 @@ private slots:
         QCOMPARE(visibleSingerIds(model), QList<int>{12});
     }
 
+    void venueTagTextIsGrayBesideTheNormalName()
+    {
+        for (const bool dark : {false, true}) {
+            const QColor foreground = dark ? Qt::white : Qt::black;
+            const QColor background = dark ? Qt::black : Qt::white;
+            QImage image(400, 44, QImage::Format_RGB32);
+            image.fill(background);
+            QStyleOptionViewItem option;
+            option.font = QApplication::font();
+            option.font.setPixelSize(24);
+            option.font.setBold(true);
+            option.palette.setColor(QPalette::Text, foreground);
+            option.palette.setColor(QPalette::Base, background);
+            option.displayAlignment = Qt::AlignLeft;
+            option.direction = Qt::LeftToRight;
+
+            QPainter painter(&image);
+            okj::drawVenueTaggedName(&painter, option, image.rect(), "Tony B", "[LEG]");
+            painter.end();
+            const int split = QApplication::style()->pixelMetric(QStyle::PM_FocusFrameHMargin, &option) + 1
+                + QFontMetrics(option.font).horizontalAdvance(QStringLiteral("Tony B "));
+            const auto strongestPixel = [&](int left, int right) {
+                int contrast = 0;
+                for (int y = 0; y < image.height(); ++y) {
+                    for (int x = left; x < right; ++x)
+                        contrast = std::max(contrast, std::abs(qGray(image.pixel(x, y)) - background.red()));
+                }
+                return contrast;
+            };
+            const auto nameContrast = strongestPixel(0, split);
+            const auto tagContrast = strongestPixel(split, image.width());
+            QVERIFY(nameContrast > 235);
+            QVERIFY(tagContrast > 140 && tagContrast < nameContrast - 35);
+        }
+    }
+
     void manageVenuesCreatesAFilterOptionAndRestoresFocus()
     {
         TableModelRotation rotation;
@@ -430,19 +505,24 @@ private slots:
             QTimer nameTimer;
             nameTimer.setSingleShot(true);
             connect(&nameTimer, &QTimer::timeout, manager, [&] {
-                auto *nameDialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
-                if (!nameDialog) {
+                auto *editor = manager->findChild<QDialog *>("venueEditor");
+                auto *name = editor ? editor->findChild<QLineEdit *>("venueName") : nullptr;
+                auto *tag = editor ? editor->findChild<QLineEdit *>("venueTag") : nullptr;
+                auto *buttons = editor ? editor->findChild<QDialogButtonBox *>() : nullptr;
+                auto *save = buttons ? buttons->button(QDialogButtonBox::Save) : nullptr;
+                if (!name || !tag || !save) {
                     if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
                         modal->reject();
                     return;
                 }
-                nameDialog->setTextValue(newName);
+                name->setText(newName);
+                tag->setText("FRI");
                 acceptedName = true;
-                nameDialog->accept();
+                save->click();
             });
             nameTimer.start(0);
             add->click();
-            listed = !list->findItems(newName, Qt::MatchExactly).isEmpty();
+            listed = !list->findItems(newName + " [FRI]", Qt::MatchExactly).isEmpty();
             manager->reject();
             mainWindow.activateWindow();
         });
@@ -455,6 +535,7 @@ private slots:
         const int index = filter->findData(id);
         QVERIFY(index >= 0);
         QCOMPARE(filter->itemText(index), newName);
+        QCOMPARE(queryValue("SELECT tag FROM regularVenues WHERE name='Friday Hall'").toString(), QString("FRI"));
         QTRY_COMPARE(QApplication::activeWindow(), static_cast<QWidget *>(&dialog));
         QCOMPARE(dialog.focusWidget(), static_cast<QWidget *>(manageButton));
     }

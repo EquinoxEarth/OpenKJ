@@ -111,6 +111,7 @@ bool DlgRegularExport::exportSingers(const std::vector<int> &historySingerIds, c
         rootObject.insert(it.key(), it.value());
     QHash<int, QJsonArray> singerVenues;
     QJsonArray venueNames;
+    QJsonObject venueTags;
     if (includeVenues) {
         const QSet<int> selected(historySingerIds.begin(), historySingerIds.end());
         QSet<int> exportedVenueIds;
@@ -135,8 +136,11 @@ bool DlgRegularExport::exportSingers(const std::vector<int> &historySingerIds, c
             return false;
         }
         for (const auto &venue : venues) {
-            if (exportAll || exportedVenueIds.contains(venue.id))
-                venueNames.append(venue.name);
+            if (!exportAll && !exportedVenueIds.contains(venue.id))
+                continue;
+            venueNames.append(venue.name);
+            if (!venue.tag.isEmpty())
+                venueTags.insert(venue.name, venue.tag);
         }
     }
     QJsonArray jArr;
@@ -163,8 +167,11 @@ bool DlgRegularExport::exportSingers(const std::vector<int> &historySingerIds, c
          jArr.append(jSinger);
     });
     QJsonObject backup{{"formatVersion", 2}, {"roots", rootObject}, {"singers", jArr}};
-    if (includeVenues)
+    if (includeVenues) {
         backup.insert("venues", venueNames);
+        if (!venueTags.isEmpty())
+            backup.insert("venueTags", venueTags);
+    }
     const QJsonDocument jDoc(backup);
     const QByteArray contents = jDoc.toJson(QJsonDocument::Indented);
     if (!outfile.open(QFile::WriteOnly) || outfile.write(contents) != contents.size() || !outfile.commit()) {

@@ -14,6 +14,9 @@
 #include <QSignalSpy>
 #include <QScreen>
 #include <QScopeGuard>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QPainter>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -238,6 +241,62 @@ private slots:
         model.onRotationLoaded({singers().first()});
         model.setCurrentSinger(71);
         QCOMPARE(model.upcomingSingerNames(5, false), QStringList({"Alex"}));
+    }
+
+    void venueTagsStaySeparateFromRotationIdentityAndAudienceNames()
+    {
+        auto database = QSqlDatabase::addDatabase("QSQLITE");
+        const auto connectionName = database.connectionName();
+        const auto cleanup = qScopeGuard([&] {
+            database = {};
+            QSqlDatabase::removeDatabase(connectionName);
+        });
+        database.setDatabaseName(":memory:");
+        QVERIFY2(database.open(), qPrintable(database.lastError().text()));
+        QSqlQuery query(database);
+        QVERIFY(query.exec("CREATE TABLE historySingers (id INTEGER PRIMARY KEY, name TEXT)"));
+        QVERIFY(query.exec("CREATE TABLE regularVenues (id INTEGER PRIMARY KEY, tag TEXT)"));
+        QVERIFY(query.exec("CREATE TABLE regularVenueSingers (singerId INTEGER, venueId INTEGER)"));
+        QVERIFY(query.exec("INSERT INTO historySingers VALUES (1, 'Tony B'), (2, 'Dana M'), (3, 'Alex'), (4, 'ALEX')"));
+        QVERIFY(query.exec("INSERT INTO regularVenues VALUES (1, 'LEG'), (2, 'HTL')"));
+        QVERIFY(query.exec("INSERT INTO regularVenueSingers VALUES (1, 1), (1, 2), (2, 2), (3, 1)"));
+
+        TableModelRotation model;
+        model.setTreatAllSingersAsRegulars(false);
+        model.onRotationLoaded({
+            okj::RotationSinger(57, "TONY B", 0, true, QDateTime{}),
+            okj::RotationSinger(91, "Dana M", 1, false, QDateTime{}),
+            okj::RotationSinger(27, "aLeX", 2, true, QDateTime{})
+        });
+        const auto tony = model.index(0, TableModelRotation::COL_NAME);
+        const auto dana = model.index(1, TableModelRotation::COL_NAME);
+        const auto alex = model.index(2, TableModelRotation::COL_NAME);
+        ItemDelegateRotation delegate;
+        const QStyleOptionViewItem option;
+        const int nameWidth = delegate.sizeHint(option, tony).width();
+        model.refreshVenueTags();
+        QCOMPARE(tony.data().toString(), QString("TONY B"));
+        QCOMPARE(tony.data(Qt::UserRole).toInt(), 57);
+        QCOMPARE(tony.data(TableModelRotation::VenueTagRole).toString(), QString("[HTL, LEG]"));
+        QCOMPARE(tony.data(Qt::AccessibleTextRole).toString(), QString("TONY B [HTL, LEG]"));
+        QVERIFY(delegate.sizeHint(option, tony).width() > nameWidth);
+        QVERIFY(dana.data(TableModelRotation::VenueTagRole).toString().isEmpty());
+        QVERIFY(alex.data(TableModelRotation::VenueTagRole).toString().isEmpty());
+
+        model.setTreatAllSingersAsRegulars(true);
+        QCOMPARE(dana.data(TableModelRotation::VenueTagRole).toString(), QString("[HTL]"));
+        QCOMPARE(model.upcomingSingerNames(3, true), QStringList({"TONY B", "Dana M", "aLeX"}));
+        Settings().setRotationDisplayShowEmptySingers(true);
+        RotationDisplay display(model);
+        display.setCurrentSinger(model.getSinger(57).name, true);
+        QCOMPARE(display.currentSingerName(), QString("TONY B"));
+        QCOMPARE(display.singerNames(), QStringList({"TONY B", "Dana M", "aLeX"}));
+
+        QVERIFY(query.exec("UPDATE regularVenues SET tag = 'HOTEL' WHERE id = 2"));
+        QSignalSpy changed(&model, &TableModelRotation::dataChanged);
+        model.refreshVenueTags();
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(tony.data(TableModelRotation::VenueTagRole).toString(), QString("[HOTEL, LEG]"));
     }
 
     void playbackOrderMatchesDisplayAcrossSongCompletion_data()

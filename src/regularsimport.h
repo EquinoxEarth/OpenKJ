@@ -33,6 +33,7 @@ struct Export {
     bool legacy = false;
     QString error;
     QStringList venues;
+    QMap<QString, QString> venueTags;
 };
 
 struct Result {
@@ -44,7 +45,8 @@ struct Result {
 
 Export readExport(const QString &filename);
 Result importSingers(QSqlDatabase &database, QList<Singer> singers,
-                     const QMap<QString, QString> &mappings, bool legacy, const QStringList &venues = {});
+                     const QMap<QString, QString> &mappings, bool legacy, const QStringList &venues = {},
+                     const QMap<QString, QString> &venueTags = {});
 }
 
 #endif

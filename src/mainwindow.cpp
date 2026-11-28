@@ -429,6 +429,7 @@ void MainWindow::shortcutsUpdated() {
 }
 
 void MainWindow::treatAllSingersAsRegsChanged(bool enabled) {
+    m_rotModel.setTreatAllSingersAsRegulars(enabled);
     if (enabled) {
         ui->tableViewRotation->hideColumn(TableModelRotation::COL_REGULAR);
         if (ui->tabWidgetQueue->count() == 1)
@@ -505,6 +506,7 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
     ui->pushButtonTempoDn->setEnabled(false);
     ui->pushButtonTempoUp->setEnabled(false);
     m_karaokeSongsModel.loadData();
+    m_rotModel.refreshVenueTags();
     m_rotModel.loadData();
     ui->comboBoxHistoryDblClick->addItems(QStringList{"Adds to queue", "Plays song"});
     ui->tabWidgetQueue->setCurrentIndex(0);
@@ -903,6 +905,10 @@ void MainWindow::setupConnections() {
     connect(&m_dlgRegularSingers.historySingersModel(), &TableModelHistorySingers::historySingersModified, [&]() {
         m_historySongsModel.refresh();
     });
+    connect(&m_dlgRegularSingers.historySingersModel(), &TableModelHistorySingers::venueTagsChanged,
+            &m_rotModel, &TableModelRotation::refreshVenueTags);
+    connect(&m_dlgRegularSingers.historySingersModel(), &TableModelHistorySingers::historySingersModified,
+            &m_rotModel, &TableModelRotation::refreshVenueTags);
     connect(&m_dlgRegularSingers, &DlgRegularSingers::rotationSingerRenamed, this,
             [this](int singerId, const QString &name) {
         if (ui->tableViewRotation->currentIndex().data(Qt::UserRole).toInt() == singerId) {
@@ -1788,6 +1794,7 @@ void MainWindow::actionImportRegularsTriggered() {
     connect(iDialog, &DlgRegularImport::historyImported, this, [this]() {
         m_dlgRegularSingers.refreshVenueFilter();
         m_dlgRegularSingers.regularsChanged();
+        m_rotModel.refreshVenueTags();
         m_historySongsModel.loadSinger(m_historySongsModel.currentSingerName());
     });
     iDialog->setModal(true);

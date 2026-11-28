@@ -1,6 +1,7 @@
 #include "dlgregularsingers.h"
 #include "ui_dlgregularsingers.h"
 #include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -129,27 +130,30 @@ void DlgRegularSingers::on_btnManageVenues_clicked()
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     auto *add = buttons->addButton(tr("Add…"), QDialogButtonBox::ActionRole);
     add->setObjectName("btnAddVenue");
-    auto *rename = buttons->addButton(tr("Rename…"), QDialogButtonBox::ActionRole);
+    auto *edit = buttons->addButton(tr("Edit…"), QDialogButtonBox::ActionRole);
     auto *remove = buttons->addButton(tr("Remove…"), QDialogButtonBox::ActionRole);
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
-    connect(list, &QListWidget::currentItemChanged, &dialog, [rename, remove](QListWidgetItem *current) {
-        rename->setEnabled(current != nullptr);
+    connect(list, &QListWidget::currentItemChanged, &dialog, [edit, remove](QListWidgetItem *current) {
+        edit->setEnabled(current != nullptr);
         remove->setEnabled(current != nullptr);
     });
     const auto populateList = [list](const QList<TableModelHistorySingers::Venue> &entries, int selectedId) {
         list->clear();
         for (const auto &venue : entries) {
-            auto *item = new QListWidgetItem(venue.name, list);
+            const auto label = venue.tag.isEmpty() ? venue.name : QStringLiteral("%1 [%2]").arg(venue.name, venue.tag);
+            auto *item = new QListWidgetItem(label, list);
             item->setData(Qt::UserRole, venue.id);
+            item->setData(Qt::UserRole + 1, venue.name);
+            item->setData(Qt::UserRole + 2, venue.tag);
             if (venue.id == selectedId)
                 list->setCurrentItem(item);
         }
         if (!list->currentItem() && list->count())
             list->setCurrentRow(0);
     };
-    rename->setEnabled(false);
+    edit->setEnabled(false);
     remove->setEnabled(false);
     populateList(venues, ui->comboBoxVenueFilter->currentData().toInt());
 
@@ -163,30 +167,43 @@ void DlgRegularSingers::on_btnManageVenues_clicked()
         else
             showHistoryEditError(readError, &dialog);
     });
-    connect(add, &QPushButton::clicked, &dialog, [&] {
-        bool accepted = false;
-        const auto name = QInputDialog::getText(&dialog, tr("Add Venue"), tr("Venue name:"),
-                                                QLineEdit::Normal, {}, &accepted);
-        if (accepted)
-            showHistoryEditError(m_historySingersModel.saveVenue(name), &dialog);
-    });
-    connect(rename, &QPushButton::clicked, &dialog, [&] {
-        const auto *current = list->currentItem();
-        if (!current)
-            return;
-        const int venueId = current->data(Qt::UserRole).toInt();
-        bool accepted = false;
-        const auto name = QInputDialog::getText(&dialog, tr("Rename Venue"), tr("Venue name:"),
-                                                QLineEdit::Normal, current->text(), &accepted);
-        if (accepted)
-            showHistoryEditError(m_historySingersModel.saveVenue(name, venueId), &dialog);
+    const auto editVenue = [this, &dialog](int id, const QString &initialName, const QString &initialTag) {
+        QDialog editor(&dialog);
+        editor.setObjectName("venueEditor");
+        editor.setWindowTitle(id > 0 ? tr("Edit Venue") : tr("Add Venue"));
+        auto *form = new QFormLayout(&editor);
+        auto *name = new QLineEdit(initialName, &editor);
+        name->setObjectName("venueName");
+        form->addRow(tr("Venue &name"), name);
+        auto *tag = new QLineEdit(initialTag, &editor);
+        tag->setObjectName("venueTag");
+        tag->setPlaceholderText(tr("e.g. LEG"));
+        form->addRow(tr("&Tag (optional)"), tag);
+        auto *actions = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &editor);
+        form->addRow(actions);
+        connect(actions, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
+        connect(actions, &QDialogButtonBox::accepted, &editor, [&] {
+            const auto saveError = m_historySingersModel.saveVenue(name->text(), id, tag->text());
+            if (saveError.isEmpty())
+                editor.accept();
+            else
+                showHistoryEditError(saveError, &editor);
+        });
+        name->setFocus();
+        editor.exec();
+    };
+    connect(add, &QPushButton::clicked, &dialog, [editVenue] { editVenue(0, {}, {}); });
+    connect(edit, &QPushButton::clicked, &dialog, [list, editVenue] {
+        if (const auto *current = list->currentItem())
+            editVenue(current->data(Qt::UserRole).toInt(), current->data(Qt::UserRole + 1).toString(),
+                      current->data(Qt::UserRole + 2).toString());
     });
     connect(remove, &QPushButton::clicked, &dialog, [&] {
         const auto *current = list->currentItem();
         if (!current)
             return;
         const int venueId = current->data(Qt::UserRole).toInt();
-        QMessageBox confirm(QMessageBox::Question, tr("Remove Venue"), tr("Remove %1?").arg(current->text()),
+        QMessageBox confirm(QMessageBox::Question, tr("Remove Venue"), tr("Remove %1?").arg(current->data(Qt::UserRole + 1).toString()),
                             QMessageBox::Yes | QMessageBox::Cancel, &dialog);
         confirm.setTextFormat(Qt::PlainText);
         confirm.setInformativeText(tr("Singers and their song history are kept. Their assignment to this venue is removed."));

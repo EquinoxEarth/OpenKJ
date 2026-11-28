@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <spdlog/async_logger.h>
 #include <optional>
+#include "regularvenuetags.h"
 #include "settings.h"
 #include "../okjtypes.h"
 
@@ -28,6 +29,7 @@ private:
 public:
     [[maybe_unused]] explicit ItemDelegateRotation(QObject *parent = nullptr);
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     void setCurrentSinger(int singerId);
 
 public slots:
@@ -42,6 +44,7 @@ class TableModelRotation : public QAbstractTableModel
 public:
     enum {COL_ID=0,COL_NAME,COL_POSITION,COL_NEXT_SONG,COL_REGULAR,COL_ADDTS,COL_DELETE,COL_PAUSE,COL_COUNT};
     enum {ADD_FAIR=0,ADD_BOTTOM,ADD_NEXT};
+    enum {VenueTagRole = Qt::UserRole + 1};
     okj::RotationSinger InvalidSinger {
         -1,
         "invalid",
@@ -123,11 +126,17 @@ private:
     [[nodiscard]] QVariant getDecorationRole(const QModelIndex &index) const;
     [[nodiscard]] QVariant getBackgroundRole(const QModelIndex &index) const;
     [[nodiscard]] static QString getWaitTimeString(int totalWaitDuration);
+    [[nodiscard]] QString venueTagForSinger(const okj::RotationSinger &singer) const;
+    void notifyVenueTagsChanged();
+    okj::RegularVenueTags m_venueTags;
+    bool m_treatAllSingersAsRegulars{false};
 
 
 public slots:
     void onRotationLoaded(const QList<okj::RotationSinger> &singers);
     void onSingerAdded(int singerId, const QString &name, int positionHint);
+    void refreshVenueTags();
+    void setTreatAllSingersAsRegulars(bool enabled);
 
 signals:
     void songDroppedOnSinger(int singerId, int songId, int dropRow);

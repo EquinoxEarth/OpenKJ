@@ -5,7 +5,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
-#include <QDateTimeEdit>
+#include <QTimeEdit>
 #include <QDialog>
 #include <QHeaderView>
 #include <QLabel>
@@ -98,29 +98,86 @@ private slots:
     {
         NightEndTimeControl control;
         auto *enabled = control.findChild<QCheckBox *>("checkBoxNightEndTime");
-        auto *editor = control.findChild<QDateTimeEdit *>("dateTimeEditNightEndTime");
+        auto *editor = control.findChild<QTimeEdit *>("timeEditNightEndTime");
         QVERIFY(enabled);
         QVERIFY(editor);
         QVERIFY(!enabled->isChecked());
         QVERIFY(!control.endTime().isValid());
-        QVERIFY(editor->isHidden());
+        QVERIFY(!editor->isHidden());
+        QVERIFY(!editor->isEnabled());
         QSignalSpy changed(&control, &NightEndTimeControl::endTimeChanged);
+        TableModelRotation model;
+        model.onRotationLoaded(timedSingers());
+        connect(&control, &NightEndTimeControl::endTimeChanged, &model, &TableModelRotation::setNightEndTime);
+
+        // Programmatic edits while disabled do not enable a cutoff.
+        const auto now = QDateTime::currentDateTime();
+        const auto future = now.addSecs(3600).time();
+        editor->setTime(QTime(future.hour(), future.minute()));
+        QVERIFY(changed.isEmpty());
 
         enabled->setChecked(true);
         QVERIFY(control.endTime().isValid());
+        QVERIFY(control.endTime() > now);
         QVERIFY(!editor->isHidden());
+        QVERIFY(editor->isEnabled());
         QCOMPARE(changed.size(), 1);
-        const auto cutoff = QDateTime::currentDateTime().addDays(1);
-        editor->setDateTime(cutoff);
-        QCOMPARE(control.endTime(), cutoff);
+        QCOMPARE(model.nightEndTime(), control.endTime());
+
+        const auto beforeEdit = QDateTime::currentDateTime();
+        const auto earlier = beforeEdit.addSecs(-3600).time();
+        editor->setTime(QTime(earlier.hour(), earlier.minute()));
+        const auto afterEdit = QDateTime::currentDateTime();
+        const auto cutoff = control.endTime();
+        QVERIFY(cutoff == NightEndTimeControl::nextOccurrence(editor->time(), beforeEdit)
+                || cutoff == NightEndTimeControl::nextOccurrence(editor->time(), afterEdit));
+        QCOMPARE(changed.size(), 2);
         QCOMPARE(changed.last().first().toDateTime(), cutoff);
+        QCOMPARE(model.nightEndTime(), cutoff);
+
+        // A time-only cutoff stays on its resolved date after it passes.
+        QVERIFY(model.singerLikelyPastEndTime(10, cutoff.addSecs(1)));
+        QCOMPARE(model.nightEndTime(), cutoff);
+        QCOMPARE(control.endTime(), cutoff);
 
         enabled->setChecked(false);
         QVERIFY(!control.endTime().isValid());
-        QVERIFY(editor->isHidden());
+        QVERIFY(!editor->isHidden());
+        QVERIFY(!editor->isEnabled());
         QVERIFY(!changed.last().first().toDateTime().isValid());
+        QVERIFY(!model.nightEndTime().isValid());
         NightEndTimeControl reopened;
         QVERIFY(!reopened.endTime().isValid());
+    }
+
+    void nightEndTimeResolvesToTheNextOccurrence_data()
+    {
+        QTest::addColumn<QString>("reference");
+        QTest::addColumn<QTime>("time");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("evening-to-next-1am")
+            << QString("2026-11-29T22:00:00Z") << QTime(1, 0) << QString("2026-11-30T01:00:00Z");
+        QTest::newRow("before-1am-today")
+            << QString("2026-11-29T00:30:00Z") << QTime(1, 0) << QString("2026-11-29T01:00:00Z");
+        QTest::newRow("exactly-1am-means-tomorrow")
+            << QString("2026-11-29T01:00:00Z") << QTime(1, 0) << QString("2026-11-30T01:00:00Z");
+        QTest::newRow("same-minute-already-passed")
+            << QString("2026-11-29T01:00:30Z") << QTime(1, 0) << QString("2026-11-30T01:00:00Z");
+        QTest::newRow("later-tonight")
+            << QString("2026-11-29T19:00:00Z") << QTime(23, 30) << QString("2026-11-29T23:30:00Z");
+        QTest::newRow("midnight-year-rollover")
+            << QString("2026-12-31T23:45:00Z") << QTime(0, 0) << QString("2027-01-01T00:00:00Z");
+    }
+
+    void nightEndTimeResolvesToTheNextOccurrence()
+    {
+        QFETCH(QString, reference);
+        QFETCH(QTime, time);
+        QFETCH(QString, expected);
+        const auto now = QDateTime::fromString(reference, Qt::ISODate);
+        QCOMPARE(NightEndTimeControl::nextOccurrence(time, now), QDateTime::fromString(expected, Qt::ISODate));
+        QVERIFY(!NightEndTimeControl::nextOccurrence({}, now).isValid());
+        QVERIFY(!NightEndTimeControl::nextOccurrence(time, {}).isValid());
     }
 
     void cutoffUsesSongStartAndAnAbsoluteDate()

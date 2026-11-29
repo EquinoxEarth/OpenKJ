@@ -571,7 +571,7 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
     cdgWindow = std::make_unique<DlgCdg>(m_mediaBackendKar, m_mediaBackendBm, nullptr, Qt::Window);
     m_rotationDisplay = std::make_unique<RotationDisplay>(m_rotModel);
     auto *nightEndTime = new NightEndTimeControl({}, ui->rotgroupBox_2);
-    ui->verticalLayout_14->insertWidget(0, nightEndTime);
+    ui->verticalLayout_14->insertWidget(ui->verticalLayout_14->indexOf(ui->frame_9), nightEndTime);
     connect(nightEndTime, &NightEndTimeControl::endTimeChanged,
             &m_rotModel, &TableModelRotation::setNightEndTime);
     ui->tableViewDB->hideColumn(TableModelKaraokeSongs::COL_ID);

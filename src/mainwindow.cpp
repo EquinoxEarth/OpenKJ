@@ -1223,6 +1223,13 @@ void MainWindow::initDatabaseWorker() {
     connect(&m_qModel, &TableModelQueueSongs::requestSetQueueSongPlayed, m_dbWorker, &DatabaseWorker::setQueueSongPlayed);
     connect(&m_qModel, &TableModelQueueSongs::requestRemoveAllQueueSongs, m_dbWorker, &DatabaseWorker::removeAllQueueSongs);
     connect(&m_qModel, &TableModelQueueSongs::requestAddSongToQueue, m_dbWorker, &DatabaseWorker::addSongToQueue);
+    connect(m_dbWorker, &DatabaseWorker::queueSongTransferFinished, this,
+            [this](int sourceSingerId, int destinationSingerId, int queueSongId, bool transferred) {
+        m_pendingQueueSongTransfers.remove(queueSongId);
+        const int visibleSingerId = m_qModel.getSingerId();
+        if (transferred && (visibleSingerId == sourceSingerId || visibleSingerId == destinationSingerId))
+            m_qModel.loadSinger(visibleSingerId);
+    });
 
     // Connection: Worker events -> Model slots
     connect(m_dbWorker, &DatabaseWorker::singerAdded, &m_rotModel, &TableModelRotation::onSingerAdded);
@@ -1279,7 +1286,7 @@ bool MainWindow::discardKaraokeStart()
 
 void MainWindow::requestKaraokePlayback(KaraokePlaybackRequest request, InterruptionWarning warning)
 {
-    if (m_shuttingDown || request.song.path.isEmpty() ||
+    if (m_shuttingDown || request.song.path.isEmpty() || m_pendingQueueSongTransfers.contains(request.song.id) ||
         (request.trackSong && request.song.singerId > 0 && (request.song.singerId == m_singerPausePending ||
                                       !m_rotModel.getSinger(request.song.singerId).isValid())))
         return;
@@ -1430,6 +1437,7 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
     const auto cancelled = std::make_shared<std::atomic_bool>(false);
     m_mediaPreparationCancelled = cancelled;
     m_preparingSingerId = request.song.singerId;
+    m_preparingQueueSongId = request.song.id;
     auto *watcher = new QFutureWatcher<PreparedKaraokeMedia>(this);
     connect(watcher, &QFutureWatcher<PreparedKaraokeMedia>::finished, this,
             [this, watcher, cancelled, selection = request]() mutable {
@@ -1991,6 +1999,7 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
         return;
     m_rotationDisplay->setCurrentSinger(m_curSinger, state == MediaBackend::PlayingState);
     if (state == MediaBackend::StoppedState) {
+        m_playingQueueSongId = -1;
         audioRecorder.stop();
         if (discardKaraokeStart() && !m_pendingKaraokePlayback)
             restoreBreakMusicVolume();
@@ -2065,8 +2074,10 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
     }
     if (state == MediaBackend::PlayingState) {
         const bool resumed = std::exchange(m_karaokePlaybackActive, true);
-        if (auto started = std::exchange(m_startingKaraokePlayback, std::nullopt))
+        if (auto started = std::exchange(m_startingKaraokePlayback, std::nullopt)) {
+            m_playingQueueSongId = started->song.id;
             recordKaraokeStart(*started);
+        }
         if (resumed)
             audioRecorder.unpause();
         else if (!m_pendingKaraokePlayback)
@@ -2391,19 +2402,21 @@ void MainWindow::tableViewBmPlaylistContextMenu([[maybe_unused]]const QPoint &po
 
 void MainWindow::tableViewQueueContextMenuRequested(const QPoint &pos) {
     int selCount = ui->tableViewQueue->selectionModel()->selectedRows().size();
-    if (selCount == 1) {
+    if (selCount <= 1) {
         QModelIndex index = ui->tableViewQueue->indexAt(pos);
         if (index.isValid()) {
-            m_dbRtClickFile = index.sibling(index.row(), TableModelQueueSongs::COL_PATH).data().toString();
-            m_rtClickQueueSongId = index.sibling(index.row(), 0).data().toInt();
+            const auto song = qvariant_cast<okj::QueueSong>(index.data(Qt::UserRole));
+            m_dbRtClickFile = song.path;
+            m_rtClickQueueSongId = song.id;
             dlgKeyChange->setActiveSong(m_rtClickQueueSongId);
             QMenu contextMenu(this);
-            contextMenu.addAction("Preview", [&] () {
-                previewKaraokeSong(index.sibling(index.row(), TableModelQueueSongs::COL_PATH).data().toString());
+            contextMenu.addAction("Preview", this, [this, path = song.path] {
+                previewKaraokeSong(path);
             });
             contextMenu.addSeparator();
             contextMenu.addAction("Set Key Change", this, &MainWindow::setKeyChange);
             contextMenu.addAction("Toggle played", this, &MainWindow::toggleQueuePlayed);
+            addQueueSongTransferMenu(contextMenu, song);
             contextMenu.addSeparator();
             contextMenu.addAction("Delete", &m_scutDeleteSong, &QShortcut::activated);
             contextMenu.exec(QCursor::pos());
@@ -2417,6 +2430,47 @@ void MainWindow::tableViewQueueContextMenuRequested(const QPoint &pos) {
 
         contextMenu.exec(QCursor::pos());
     }
+}
+
+bool MainWindow::canTransferQueueSong(int queueSongId) const
+{
+    return queueSongId > 0 && queueSongId != m_playingQueueSongId &&
+           !m_pendingQueueSongTransfers.contains(queueSongId) &&
+           !(m_mediaPreparationCancelled && m_preparingQueueSongId == queueSongId) &&
+           !(m_startingKaraokePlayback && m_startingKaraokePlayback->song.id == queueSongId) &&
+           !(m_pendingKaraokePlayback && m_pendingKaraokePlayback->song.id == queueSongId);
+}
+
+void MainWindow::addQueueSongTransferMenu(QMenu &menu, const okj::QueueSong &song)
+{
+    auto *destinations = menu.addMenu(tr("Move to Singer"));
+    if (!canTransferQueueSong(song.id)) {
+        destinations->setEnabled(false);
+        return;
+    }
+
+    const auto addDestination = [this, &song](QMenu &targetMenu, const okj::RotationSinger &singer) {
+        if (singer.id == song.singerId)
+            return;
+        auto label = singer.name;
+        label.replace(u'&', QStringLiteral("&&"));
+        targetMenu.addAction(label, this, [this, sourceId = song.singerId, destinationId = singer.id, songId = song.id] {
+            if (!canTransferQueueSong(songId))
+                return;
+            m_pendingQueueSongTransfers.insert(songId);
+            QMetaObject::invokeMethod(m_dbWorker, [worker = m_dbWorker, sourceId, destinationId, songId] {
+                worker->transferQueueSong(sourceId, destinationId, songId);
+            }, Qt::QueuedConnection);
+        });
+    };
+    for (int row = 0; row < m_rotModel.rowCount({}); ++row)
+        addDestination(*destinations, m_rotModel.getSingerAtPosition(row));
+    if (!m_rotModel.pausedSingers().isEmpty()) {
+        auto *paused = destinations->addMenu(tr("Paused Singers"));
+        for (const auto &singer : m_rotModel.pausedSingers())
+            addDestination(*paused, singer);
+    }
+    destinations->setEnabled(!destinations->isEmpty());
 }
 
 void MainWindow::sliderProgressPressed() {
@@ -2560,7 +2614,9 @@ void MainWindow::markSongBad(const std::shared_ptr<okj::KaraokeSong>& song) {
 }
 
 void MainWindow::karaokeAATimerTimeout() {
-    if (m_singerPausePending > 0 && m_rotModel.nextSinger().id == m_singerPausePending) {
+    const auto next = m_rotModel.nextSinger();
+    if ((m_singerPausePending > 0 && next.id == m_singerPausePending) ||
+        m_pendingQueueSongTransfers.contains(next.nextSongQueueId())) {
         m_timerKaraokeAA.start(100);
         return;
     }
@@ -2572,7 +2628,7 @@ void MainWindow::karaokeAATimerTimeout() {
         m_logger->info("{} KaraokeAA - Countdown cancelled", m_loggingPrefix);
         m_kAASkip = false;
     } else {
-        requestRotationSong(m_rotModel.nextSinger(), InterruptionWarning::Never, false);
+        requestRotationSong(next, InterruptionWarning::Never, false);
     }
 }
 

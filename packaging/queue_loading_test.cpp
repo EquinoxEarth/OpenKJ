@@ -470,6 +470,77 @@ private slots:
         QCOMPARE(value("SELECT COUNT(*) FROM queuesongs WHERE qsongid = 22").toInt(), 1);
     }
 
+    void queueTransferAppendsToTheSavedDestinationAndKeepsTheEntry()
+    {
+        exec("UPDATE rotationsingers SET paused = 1, position = -1 WHERE singerid = 2");
+        exec("UPDATE queuesongs SET position = 7 WHERE qsongid = 22");
+        exec("UPDATE queuesongs SET position = 3, keychg = -3, played = 1, artist = 'saved artist', title = 'saved title', "
+             "discid = 'saved disc', path = 'saved path' WHERE qsongid = 11");
+        exec("INSERT INTO queuesongs (qsongid, singer, song, played, position) VALUES "
+             "(12, 1, 2, 0, NULL), (13, 1, 3, 0, 10), (14, 1, 1, 0, 10)");
+        QSignalSpy errors(worker.get(), &DatabaseWorker::errorOccurred);
+        QSignalSpy updated(worker.get(), &DatabaseWorker::queueUpdated);
+        QSignalSpy loaded(worker.get(), &DatabaseWorker::rotationLoaded);
+        QSignalSpy finished(worker.get(), &DatabaseWorker::queueSongTransferFinished);
+
+        worker->transferQueueSong(1, 2, 11);
+
+        QCOMPARE(errors.size(), 0);
+        QCOMPARE(updated.size(), 2);
+        QCOMPARE(updated.at(0).at(0).toInt(), 1);
+        QCOMPARE(updated.at(1).at(0).toInt(), 2);
+        QCOMPARE(loaded.size(), 1);
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first(), QVariantList({1, 2, 11, true}));
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs WHERE singer = 1").toInt(), 3);
+        QCOMPARE(value("SELECT position FROM queuesongs WHERE qsongid = 12").toInt(), 0);
+        QCOMPARE(value("SELECT position FROM queuesongs WHERE qsongid = 13").toInt(), 1);
+        QCOMPARE(value("SELECT position FROM queuesongs WHERE qsongid = 14").toInt(), 2);
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs WHERE singer = 2").toInt(), 3);
+        QCOMPARE(value("SELECT position FROM queuesongs WHERE qsongid = 22").toInt(), 7);
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs WHERE qsongid = 11 AND singer = 2 AND song = 1 "
+                       "AND position = 8 AND keychg = -3 AND played = 1 AND artist = 'saved artist' "
+                       "AND title = 'saved title' AND discid = 'saved disc' AND path = 'saved path'").toInt(), 1);
+    }
+
+    void queueTransferRejectsStaleEntriesAndRollsBackOnFailure()
+    {
+        QSignalSpy errors(worker.get(), &DatabaseWorker::errorOccurred);
+        QSignalSpy updated(worker.get(), &DatabaseWorker::queueUpdated);
+        QSignalSpy failed(worker.get(), &DatabaseWorker::writeFailed);
+        QSignalSpy finished(worker.get(), &DatabaseWorker::queueSongTransferFinished);
+
+        worker->transferQueueSong(2, 3, 11); // Wrong owner.
+        worker->transferQueueSong(1, 999, 11); // Destination removed.
+        worker->transferQueueSong(1, 1, 11); // Same singer.
+        worker->transferQueueSong(1, 3, 999); // Queue entry removed.
+        exec("INSERT INTO queuesongs (qsongid, singer, song, played, position) VALUES (12, 1, 2, 0, 1)");
+        exec("CREATE TRIGGER fail_queue_transfer AFTER UPDATE OF position ON queuesongs "
+             "WHEN OLD.qsongid = 12 BEGIN SELECT RAISE(FAIL, 'injected queue transfer failure'); END");
+        worker->transferQueueSong(1, 3, 11);
+
+        QCOMPARE(errors.size(), 5);
+        QCOMPARE(failed.size(), 5);
+        QCOMPARE(updated.size(), 0);
+        QCOMPARE(finished.size(), 5);
+        for (const auto &result : finished)
+            QVERIFY(!result.at(3).toBool());
+        QCOMPARE(finished.last(), QVariantList({1, 3, 11, false}));
+        QCOMPARE(value("SELECT singer FROM queuesongs WHERE qsongid = 11").toInt(), 1);
+        QCOMPARE(value("SELECT position FROM queuesongs WHERE qsongid = 12").toInt(), 1);
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs WHERE singer = 3").toInt(), 0);
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs").toInt(), 4);
+
+        exec("DROP TRIGGER fail_queue_transfer");
+        worker->transferQueueSong(1, 3, 11);
+        QCOMPARE(errors.size(), 5);
+        QCOMPARE(updated.size(), 2);
+        QCOMPARE(finished.size(), 6);
+        QCOMPARE(finished.last(), QVariantList({1, 3, 11, true}));
+        QCOMPARE(value("SELECT position FROM queuesongs WHERE qsongid = 11 AND singer = 3").toInt(), 0);
+        QCOMPARE(value("SELECT position FROM queuesongs WHERE qsongid = 12 AND singer = 1").toInt(), 0);
+    }
+
     void regularTrackingSavesAnEmptySingerAndKeepsTheSavedIdentity()
     {
         QSignalSpy saved(worker.get(), &DatabaseWorker::regularSingerSaved);

@@ -392,6 +392,41 @@ bool DatabaseWorker::addSongToQueue(int singerId, int songId, int keyChange)
     return true;
 }
 
+void DatabaseWorker::transferQueueSong(int sourceSingerId, int destinationSingerId, int queueSongId)
+{
+    const bool committed = write(sourceSingerId, [&] {
+        require(sourceSingerId != destinationSingerId, "Choose another singer for this queue entry.");
+
+        QSqlQuery query(m_db);
+        query.prepare("UPDATE queuesongs "
+                      "SET singer = :destination, "
+                      "position = (SELECT COALESCE(MAX(position), -1) + 1 FROM queuesongs WHERE singer = :destination) "
+                      "WHERE qsongid = :id AND singer = :source "
+                      "AND EXISTS (SELECT 1 FROM rotationSingers WHERE singerid = :destination)");
+        query.bindValue(":destination", destinationSingerId);
+        query.bindValue(":id", queueSongId);
+        query.bindValue(":source", sourceSingerId);
+        execute(query);
+        require(query.numRowsAffected() == 1, "The song or destination singer is no longer available.");
+
+        // The queue model uses zero-based positions for reordering and direct appends.
+        query.prepare("WITH remaining AS ("
+                      "SELECT qsongid, ROW_NUMBER() OVER (ORDER BY position, qsongid) - 1 AS newPosition "
+                      "FROM queuesongs WHERE singer = :source) "
+                      "UPDATE queuesongs SET position = remaining.newPosition FROM remaining "
+                      "WHERE queuesongs.qsongid = remaining.qsongid "
+                      "AND queuesongs.position IS NOT remaining.newPosition");
+        query.bindValue(":source", sourceSingerId);
+        execute(query);
+    });
+    if (committed) {
+        emit queueUpdated(sourceSingerId);
+        emit queueUpdated(destinationSingerId);
+        loadRotation();
+    }
+    emit queueSongTransferFinished(sourceSingerId, destinationSingerId, queueSongId, committed);
+}
+
 void DatabaseWorker::queueSongbookRequest(quint64 submission, int singerId, const QString &newSinger,
                                           int positionHint, int songId, int keyChange)
 {

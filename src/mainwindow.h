@@ -31,6 +31,7 @@
 #include "breakplaylistimporter.h"
 #include "tablelayout.h"
 #include <QShortcut>
+#include <QSet>
 #include <QThread>
 #include <QThreadPool>
 #include "audiorecorder.h"
@@ -185,11 +186,16 @@ private:
     std::optional<KaraokePlaybackRequest> m_startingKaraokePlayback;
     bool m_karaokeStopReady{false};
     int m_preparingSingerId{-1};
+    int m_preparingQueueSongId{-1};
+    int m_playingQueueSongId{-1};
+    QSet<int> m_pendingQueueSongTransfers;
     int m_singerPausePending{-1};
     QPointer<QDialog> m_pausedSingersDialog;
     bool canPauseSinger(int singerId) const;
     void setSingerPaused(int singerId, bool paused, bool upNext = false);
     void showPausedSingers();
+    bool canTransferQueueSong(int queueSongId) const;
+    void addQueueSongTransferMenu(QMenu &menu, const okj::QueueSong &song);
 
     void requestKaraokePlayback(KaraokePlaybackRequest request, InterruptionWarning warning);
     void requestRotationSong(const okj::RotationSinger &singer, InterruptionWarning warning, bool selectSinger);

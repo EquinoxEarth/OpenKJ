@@ -32,6 +32,7 @@ public slots:
     void setSingerPaused(int singerId, bool paused, int anchorId);
     
     bool addSongToQueue(int singerId, int songId, int keyChange);
+    void transferQueueSong(int sourceSingerId, int destinationSingerId, int queueSongId);
     void queueSongbookRequest(quint64 submission, int singerId, const QString &newSinger,
                               int positionHint, int songId, int keyChange);
     void moveQueueSong(int singerId, int oldPosition, int newPosition);
@@ -52,6 +53,7 @@ signals:
     void rotationUpdated();
     void singerPauseFinished(int singerId);
     void queueUpdated(int singerId);
+    void queueSongTransferFinished(int sourceSingerId, int destinationSingerId, int queueSongId, bool transferred);
     void songbookRequestSaved(quint64 submission, bool committed, int existingSingerId);
     void karaokePlayRecorded(const okj::QueueSong &song, const QString &historySinger,
                              int plays, const QDateTime &playedAt);

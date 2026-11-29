@@ -2260,11 +2260,16 @@ void MainWindow::silenceDetectedBm() {
 }
 
 void MainWindow::tableViewDBContextMenuRequested(const QPoint &pos) {
-    QModelIndex index = ui->tableViewDB->indexAt(pos);
+    const auto index = ui->tableViewDB->indexAt(pos);
     if (!index.isValid())
         return;
-    auto song = qvariant_cast<std::shared_ptr<okj::KaraokeSong>>(index.data(Qt::UserRole));
+    const auto song = qvariant_cast<std::shared_ptr<okj::KaraokeSong>>(index.data(Qt::UserRole));
+    if (!song)
+        return;
     QMenu contextMenu(this);
+    addSingerDestinationMenu(contextMenu, tr("Add to Singer"), [this, songId = song->id](int singerId) {
+        m_qModel.appendSongForSinger(songId, singerId);
+    });
     contextMenu.addAction("Preview", [&]() {
         previewKaraokeSong(song->path);
     });
@@ -2449,32 +2454,45 @@ bool MainWindow::canTransferQueueSong(int queueSongId) const
 
 void MainWindow::addQueueSongTransferMenu(QMenu &menu, const okj::QueueSong &song)
 {
-    auto *destinations = menu.addMenu(tr("Move to Singer"));
+    const auto title = tr("Move to Singer");
     if (!canTransferQueueSong(song.id)) {
-        destinations->setEnabled(false);
+        menu.addMenu(title)->setEnabled(false);
         return;
     }
 
-    const auto addDestination = [this, &song](QMenu &targetMenu, const okj::RotationSinger &singer) {
-        if (singer.id == song.singerId)
+    addSingerDestinationMenu(menu, title, [this, sourceId = song.singerId, songId = song.id](int destinationId) {
+        if (!canTransferQueueSong(songId))
             return;
+        m_pendingQueueSongTransfers.insert(songId);
+        QMetaObject::invokeMethod(m_dbWorker, [worker = m_dbWorker, sourceId, destinationId, songId] {
+            worker->transferQueueSong(sourceId, destinationId, songId);
+        }, Qt::QueuedConnection);
+    }, song.singerId);
+}
+
+void MainWindow::addSingerDestinationMenu(QMenu &menu, const QString &title,
+                                          const std::function<void(int)> &chooseSinger, int excludedSingerId)
+{
+    auto *destinations = menu.addMenu(title);
+    const auto addDestination = [this, &chooseSinger](QMenu &targetMenu, const okj::RotationSinger &singer) {
         auto label = singer.name;
         label.replace(u'&', QStringLiteral("&&"));
-        targetMenu.addAction(label, this, [this, sourceId = song.singerId, destinationId = singer.id, songId = song.id] {
-            if (!canTransferQueueSong(songId))
-                return;
-            m_pendingQueueSongTransfers.insert(songId);
-            QMetaObject::invokeMethod(m_dbWorker, [worker = m_dbWorker, sourceId, destinationId, songId] {
-                worker->transferQueueSong(sourceId, destinationId, songId);
-            }, Qt::QueuedConnection);
+        targetMenu.addAction(label, this, [chooseSinger, singerId = singer.id] {
+            chooseSinger(singerId);
         });
     };
-    for (int row = 0; row < m_rotModel.rowCount({}); ++row)
-        addDestination(*destinations, m_rotModel.getSingerAtPosition(row));
-    if (!m_rotModel.pausedSingers().isEmpty()) {
-        auto *paused = destinations->addMenu(tr("Paused Singers"));
-        for (const auto &singer : m_rotModel.pausedSingers())
-            addDestination(*paused, singer);
+    for (int row = 0; row < m_rotModel.rowCount({}); ++row) {
+        const auto &singer = m_rotModel.getSingerAtPosition(row);
+        if (singer.id != excludedSingerId)
+            addDestination(*destinations, singer);
+    }
+    QMenu *paused = nullptr;
+    for (const auto &singer : m_rotModel.pausedSingers()) {
+        if (singer.id == excludedSingerId)
+            continue;
+        if (!paused)
+            paused = destinations->addMenu(tr("Paused Singers"));
+        addDestination(*paused, singer);
     }
     destinations->setEnabled(!destinations->isEmpty());
 }

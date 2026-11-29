@@ -51,6 +51,7 @@ public:
     void sort(int column, Qt::SortOrder order) override;
 
     void loadSinger(int singerId);
+    void appendSongForSinger(int songId, int singerId, int keyChange = 0);
     [[nodiscard]] int getSingerId() const { return m_curSingerId; }
     [[nodiscard]] bool isQueueReady() const { return m_queueLoaded && m_curSingerId >= 0; }
     [[nodiscard]] int getPosition(int songId);

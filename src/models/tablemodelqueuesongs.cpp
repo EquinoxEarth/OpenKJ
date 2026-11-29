@@ -356,10 +356,15 @@ void TableModelQueueSongs::songAddSlot(int songId, int singerId, int keyChg) {
         int queueSongId = add(songId);
         setKey(queueSongId, keyChg);
     } else {
-        emit requestAddSongToQueue(singerId, songId, keyChg);
-        if (singerId == m_curSingerId)
-            loadSinger(singerId);
+        appendSongForSinger(songId, singerId, keyChg);
     }
+}
+
+void TableModelQueueSongs::appendSongForSinger(int songId, int singerId, int keyChange)
+{
+    emit requestAddSongToQueue(singerId, songId, keyChange);
+    if (singerId == m_curSingerId)
+        loadSinger(singerId);
 }
 
 

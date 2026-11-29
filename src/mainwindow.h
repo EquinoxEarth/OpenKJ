@@ -49,6 +49,7 @@
 #include "src/models/tablemodelqueuesongs.h"
 
 #include <spdlog/async_logger.h>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <random>
@@ -196,6 +197,8 @@ private:
     void showPausedSingers();
     bool canTransferQueueSong(int queueSongId) const;
     void addQueueSongTransferMenu(QMenu &menu, const okj::QueueSong &song);
+    void addSingerDestinationMenu(QMenu &menu, const QString &title,
+                                  const std::function<void(int)> &chooseSinger, int excludedSingerId = -1);
 
     void requestKaraokePlayback(KaraokePlaybackRequest request, InterruptionWarning warning);
     void requestRotationSong(const okj::RotationSinger &singer, InterruptionWarning warning, bool selectSinger);

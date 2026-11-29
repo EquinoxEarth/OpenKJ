@@ -119,21 +119,6 @@ void VideoDisplay::updateBackgroundAttributes()
     setAttribute(Qt::WA_NoSystemBackground, opaque);
 }
 
-void VideoDisplay::setHasActiveVideo(const bool &value)
-{
-    if (m_hasActiveVideo != value)
-    {
-        m_hasActiveVideo = value;
-        if (!m_hasActiveVideo)
-        {
-            m_currentFrame.reset();
-        }
-        if (m_transparentIdleBackground || m_transparentFramePadding || !m_idleImage.isNull())
-            updateBackgroundAttributes();
-        update();
-    }
-}
-
 void VideoDisplay::updateFrame(const QImage &image)
 {
     updateSharedFrame(image.isNull() ? nullptr : std::make_shared<VideoDisplayFrame>(image));

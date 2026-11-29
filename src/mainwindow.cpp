@@ -2113,11 +2113,7 @@ void MainWindow::sfxAudioBackend_stateChanged(const MediaBackend::State &state) 
 }
 
 void MainWindow::hasActiveVideoChanged() {
-    ui->videoPreview->setHasActiveVideo(m_kHasActiveVideo);
-    ui->videoPreviewBm->setHasActiveVideo(m_bmHasActiveVideo);
-    cdgWindow->getVideoDisplay()->setHasActiveVideo(m_kHasActiveVideo);
-    m_rotationDisplay->videoDisplay()->setHasActiveVideo(m_kHasActiveVideo);
-    cdgWindow->getVideoDisplayBm()->setHasActiveVideo(m_bmHasActiveVideo);
+    // Each backend owns its frames. A change in routing only switches visibility.
     if (m_timerKaraokeAA.isActive() && m_settings.karaokeAAAlertEnabled())
         return;
     if (m_bmHasActiveVideo && !m_kHasActiveVideo) {

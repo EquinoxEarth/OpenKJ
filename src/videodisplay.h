@@ -61,7 +61,6 @@ signals:
 public slots:
     void setBackground(const QPixmap &pixmap);
     void useDefaultBackground();
-    void setHasActiveVideo(const bool &value);
     void updateFrame(const QImage &image);
     void clearFrame();
     void onVideoFrameChanged(const QVideoFrame &frame);

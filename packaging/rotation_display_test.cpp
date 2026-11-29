@@ -1,8 +1,11 @@
 #include "rotationdisplay.h"
 #include "models/tablemodelrotation.h"
+#include "nightendtimecontrol.h"
 #include "videodisplay.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QDateTimeEdit>
 #include <QDialog>
 #include <QHeaderView>
 #include <QLabel>
@@ -24,6 +27,7 @@
 #include <QVariantAnimation>
 #include <QVideoFrame>
 #include <QVideoSink>
+#include <QVBoxLayout>
 #include <spdlog/sinks/null_sink.h>
 #include <algorithm>
 
@@ -36,6 +40,18 @@ static QList<okj::RotationSinger> singers()
         okj::RotationSinger singer(ids[i], names[i], i, false, QDateTime::currentDateTime());
         if (i != 1 && i != 3)
             singer.cachedNextSongPath = QString("/test/song-%1.zip").arg(i);
+        result.append(singer);
+    }
+    return result;
+}
+
+static QList<okj::RotationSinger> timedSingers()
+{
+    QList<okj::RotationSinger> result;
+    for (int i = 0; i < 4; ++i) {
+        okj::RotationSinger singer(10 + i, QString(QChar('A' + i)), i, false, QDateTime{});
+        singer.cachedNextSongPath = QString("/test/night-%1.mp4").arg(i);
+        singer.cachedNextSongDurationMs = 120000;
         result.append(singer);
     }
     return result;
@@ -76,6 +92,258 @@ private slots:
     {
         Settings::setSafeStartupMode(false);
         Settings::setSkipLegacyUiRestoreOnUpgrade(false);
+    }
+
+    void nightEndTimeControlEditsAndClearsTheSessionCutoff()
+    {
+        NightEndTimeControl control;
+        auto *enabled = control.findChild<QCheckBox *>("checkBoxNightEndTime");
+        auto *editor = control.findChild<QDateTimeEdit *>("dateTimeEditNightEndTime");
+        QVERIFY(enabled);
+        QVERIFY(editor);
+        QVERIFY(!enabled->isChecked());
+        QVERIFY(!control.endTime().isValid());
+        QVERIFY(editor->isHidden());
+        QSignalSpy changed(&control, &NightEndTimeControl::endTimeChanged);
+
+        enabled->setChecked(true);
+        QVERIFY(control.endTime().isValid());
+        QVERIFY(!editor->isHidden());
+        QCOMPARE(changed.size(), 1);
+        const auto cutoff = QDateTime::currentDateTime().addDays(1);
+        editor->setDateTime(cutoff);
+        QCOMPARE(control.endTime(), cutoff);
+        QCOMPARE(changed.last().first().toDateTime(), cutoff);
+
+        enabled->setChecked(false);
+        QVERIFY(!control.endTime().isValid());
+        QVERIFY(editor->isHidden());
+        QVERIFY(!changed.last().first().toDateTime().isValid());
+        NightEndTimeControl reopened;
+        QVERIFY(!reopened.endTime().isValid());
+    }
+
+    void cutoffUsesSongStartAndAnAbsoluteDate()
+    {
+        const auto now = QDateTime::fromString("2026-11-29T23:57:00Z", Qt::ISODate);
+        TableModelRotation model;
+        model.onRotationLoaded(timedSingers());
+        QVERIFY(!model.nightEndTime().isValid());
+        QVERIFY(!model.singerLikelyPastEndTime(13, now));
+
+        // Starting before the cutoff is allowed even if the song finishes later.
+        model.setNightEndTime(now.addSecs(60));
+        QVERIFY(!model.singerLikelyPastEndTime(10, now));
+        QVERIFY(model.singerLikelyPastEndTime(11, now));
+        QVERIFY(!model.singerLikelyPastEndTime(-999, now));
+
+        // The third singer starts exactly at 00:01 on the next calendar date.
+        const auto midnightCutoff = QDateTime::fromString("2026-11-30T00:01:00Z", Qt::ISODate);
+        model.setNightEndTime(midnightCutoff);
+        QVERIFY(!model.singerLikelyPastEndTime(11, now));
+        QVERIFY(model.singerLikelyPastEndTime(12, now));
+        QVERIFY(model.singerLikelyPastEndTime(10, midnightCutoff));
+        QVERIFY(model.singerLikelyPastEndTime(10, midnightCutoff.addDays(1)));
+        QCOMPARE(model.nightEndTime(), midnightCutoff);
+
+        TableModelRotation nextSession;
+        nextSession.onRotationLoaded(timedSingers());
+        QVERIFY(!nextSession.nightEndTime().isValid());
+        QVERIFY(!nextSession.singerLikelyPastEndTime(13, now));
+        model.setNightEndTime({});
+        QVERIFY(!model.singerLikelyPastEndTime(13, midnightCutoff.addDays(1)));
+    }
+
+    void cutoffFollowsPlaybackOrderAndCurrentSongRemainder_data()
+    {
+        QTest::addColumn<bool>("keepCurrentOnTop");
+        QTest::addColumn<QList<int>>("order");
+        QTest::newRow("normal-middle") << false << QList<int>({12, 13, 10, 11});
+        QTest::newRow("pinned-middle") << true << QList<int>({10, 12, 13, 11});
+    }
+
+    void cutoffFollowsPlaybackOrderAndCurrentSongRemainder()
+    {
+        QFETCH(bool, keepCurrentOnTop);
+        QFETCH(QList<int>, order);
+        Settings settings;
+        settings.setRotationAltSortOrder(keepCurrentOnTop);
+        settings.setEstimationSingerPad(10);
+        const auto now = QDateTime::fromString("2026-11-29T22:00:00Z", Qt::ISODate);
+        TableModelRotation model;
+        model.onRotationLoaded(timedSingers());
+        model.setCurrentSinger(11);
+        model.setCurRemainSecs(30);
+        model.setPlaybackActive(true);
+        model.setNightEndTime(now.addSecs(170));
+
+        // 30 seconds remaining + 10 seconds changeover: starts at 40, 170, 300.
+        QVERIFY(!model.singerLikelyPastEndTime(order[0], now));
+        QVERIFY(model.singerLikelyPastEndTime(order[1], now));
+        QVERIFY(model.singerLikelyPastEndTime(order[2], now));
+        QVERIFY(!model.singerLikelyPastEndTime(11, now));
+        model.setCurRemainSecs(0);
+        QVERIFY(!model.singerLikelyPastEndTime(order[1], now));
+
+        // After Stop, the normal mode retains its cursor; pinned mode moves it.
+        model.setPlaybackActive(false);
+        if (keepCurrentOnTop) {
+            model.singerMove(model.getSinger(11).position, 3);
+            model.setCurrentSinger(-1);
+        }
+        QVERIFY(!model.singerLikelyPastEndTime(order[0], now));
+        QVERIFY(!model.singerLikelyPastEndTime(order[1], now));
+        QVERIFY(model.singerLikelyPastEndTime(order[2], now));
+        QVERIFY(model.singerLikelyPastEndTime(11, now));
+    }
+
+    void cutoffUsesUnknownDurationAndEmptySingerPreferences()
+    {
+        Settings settings;
+        settings.setEstimationEmptySongLength(90);
+        settings.setEstimationSingerPad(15);
+        auto records = timedSingers();
+        records[1].cachedNextSongPath.clear();
+        records[1].cachedNextSongDurationMs = 0;
+        records[2].cachedNextSongDurationMs = 0;
+        const auto now = QDateTime::fromString("2026-11-29T22:00:00Z", Qt::ISODate);
+        TableModelRotation model;
+        model.onRotationLoaded(records);
+        model.setNightEndTime(now.addSecs(200));
+        QVERIFY(!model.singerLikelyPastEndTime(11, now)); // Empty singers are skipped.
+        QVERIFY(!model.singerLikelyPastEndTime(12, now)); // Starts at 135 seconds.
+        QVERIFY(model.singerLikelyPastEndTime(13, now)); // Starts at 240 seconds.
+
+        settings.setEstimationSkipEmptySingers(false);
+        model.invalidateWaitEstimates();
+        QVERIFY(!model.singerLikelyPastEndTime(11, now)); // Empty turn starts at 135.
+        QVERIFY(model.singerLikelyPastEndTime(12, now)); // Empty turn adds 105 seconds.
+        settings.setEstimationEmptySongLength(10);
+        model.invalidateWaitEstimates();
+        QVERIFY(!model.singerLikelyPastEndTime(12, now));
+        QVERIFY(!model.singerLikelyPastEndTime(13, now));
+    }
+
+    void cutoffUpdatesRowRolesAfterQueueEditsAndReordering()
+    {
+        TableModelRotation model;
+        auto records = timedSingers();
+        model.onRotationLoaded(records);
+        QSignalSpy changed(&model, &TableModelRotation::dataChanged);
+        const auto cutoff = QDateTime::currentDateTime().addSecs(60);
+        model.setNightEndTime(cutoff);
+        QVERIFY(!changed.isEmpty());
+        auto first = model.index(0, TableModelRotation::COL_NAME);
+        auto second = model.index(1, TableModelRotation::COL_NAME);
+        QVERIFY(!first.data(TableModelRotation::LikelyPastEndTimeRole).toBool());
+        QVERIFY(second.data(TableModelRotation::LikelyPastEndTimeRole).toBool());
+        QVERIFY(second.flags().testFlag(Qt::ItemIsEnabled));
+        QVERIFY(second.flags().testFlag(Qt::ItemIsSelectable));
+
+        records[0].cachedNextSongDurationMs = 30000;
+        model.onRotationLoaded(records);
+        QVERIFY(!second.data(TableModelRotation::LikelyPastEndTimeRole).toBool());
+        model.singerMove(2, 0);
+        QVERIFY(!model.index(0, TableModelRotation::COL_NAME)
+                     .data(TableModelRotation::LikelyPastEndTimeRole).toBool());
+        QVERIFY(model.index(1, TableModelRotation::COL_NAME)
+                    .data(TableModelRotation::LikelyPastEndTimeRole).toBool());
+        model.setNightEndTime(cutoff.addSecs(3600));
+        QVERIFY(!model.index(1, TableModelRotation::COL_NAME)
+                     .data(TableModelRotation::LikelyPastEndTimeRole).toBool());
+        model.setNightEndTime({});
+        for (int row = 0; row < model.rowCount({}); ++row)
+            QVERIFY(!model.index(row, TableModelRotation::COL_NAME)
+                         .data(TableModelRotation::LikelyPastEndTimeRole).toBool());
+    }
+
+    void cutoffRecalculatesAfterRotationModeChanges()
+    {
+        Settings settings;
+        settings.setEstimationSingerPad(10);
+        const auto now = QDateTime::fromString("2026-11-29T22:00:00Z", Qt::ISODate);
+        TableModelRotation model;
+        model.onRotationLoaded(timedSingers());
+        model.setCurrentSinger(11);
+        model.setCurRemainSecs(30);
+        model.setPlaybackActive(true);
+        model.setNightEndTime(now.addSecs(170));
+        QVERIFY(!model.singerLikelyPastEndTime(12, now));
+        QVERIFY(model.singerLikelyPastEndTime(10, now));
+        settings.setRotationAltSortOrder(true);
+        model.invalidateWaitEstimates();
+        QVERIFY(!model.singerLikelyPastEndTime(10, now));
+        QVERIFY(model.singerLikelyPastEndTime(12, now));
+    }
+
+    void cutoffDimsSingerTextAndActionIconsWithoutDisablingSelection()
+    {
+        Settings settings;
+        const auto restoreNextSong = qScopeGuard([previous = settings.rotationShowNextSong()] {
+            Settings().setRotationShowNextSong(previous);
+        });
+        settings.setRotationShowNextSong(true);
+        TableModelRotation model;
+        auto records = timedSingers();
+        for (auto &singer : records) {
+            singer.cachedNextSongArtist = "Artist";
+            singer.cachedNextSongTitle = "A song title";
+        }
+        model.onRotationLoaded(records);
+        ItemDelegateRotation delegate;
+        QStyleOptionViewItem option;
+        option.rect = QRect(0, 0, 240, 48);
+        option.state = QStyle::State_Enabled | QStyle::State_Selected;
+        option.font = QApplication::font();
+        option.palette = QApplication::palette();
+        bool painterOpacityRestored = true;
+        const auto alphaSum = [&](int column) {
+            QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.setOpacity(0.8);
+            delegate.paint(&painter, option, model.index(1, column));
+            painterOpacityRestored &= qFuzzyCompare(painter.opacity(), 0.8);
+            painter.end();
+            qint64 sum = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    sum += qAlpha(image.pixel(x, y));
+            return sum;
+        };
+        for (int column : {TableModelRotation::COL_NAME, TableModelRotation::COL_NEXT_SONG,
+                           TableModelRotation::COL_REGULAR, TableModelRotation::COL_PAUSE,
+                           TableModelRotation::COL_DELETE}) {
+            model.setNightEndTime({});
+            const auto normalAlpha = alphaSum(column);
+            model.setNightEndTime(QDateTime::currentDateTime().addSecs(60));
+            const auto dimAlpha = alphaSum(column);
+            QVERIFY(dimAlpha > 0);
+            QVERIFY2(dimAlpha < normalAlpha * 0.8, qPrintable(QString::number(column)));
+        }
+        QVERIFY(painterOpacityRestored);
+
+        QWidget preview;
+        auto *layout = new QVBoxLayout(&preview);
+        auto *control = new NightEndTimeControl(model.nightEndTime(), &preview);
+        auto *table = new QTableView(&preview);
+        layout->addWidget(control);
+        layout->addWidget(table);
+        table->setModel(&model);
+        table->setItemDelegate(&delegate);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        for (int column : {TableModelRotation::COL_POSITION, TableModelRotation::COL_ADDTS})
+            table->hideColumn(column);
+        table->setColumnWidth(TableModelRotation::COL_NAME, 180);
+        table->setColumnWidth(TableModelRotation::COL_NEXT_SONG, 220);
+        table->selectRow(1);
+        QVERIFY(!table->selectionModel()->selectedRows().isEmpty());
+        if (const auto path = qEnvironmentVariable("OPENKJ_NIGHT_PREVIEW"); !path.isEmpty()) {
+            preview.resize(820, 300);
+            preview.show();
+            QTest::qWait(20);
+            QVERIFY(preview.grab().save(path));
+        }
     }
 
     void recoverySkipsSavedUiStateAcrossSettingsInstances()

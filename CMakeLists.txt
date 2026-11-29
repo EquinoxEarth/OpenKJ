@@ -119,6 +119,8 @@ set(SOURCE_FILES
         src/okjtypes.cpp
         src/dlgvideopreview.cpp
         src/mainwindow.cpp
+        src/nightendtimecontrol.cpp
+        src/nightendtimecontrol.h
         src/dbupdater.cpp
         src/directorymonitor.cpp
         src/directorylisting.h
@@ -445,6 +447,7 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
     set_tests_properties(add-song-dialog PROPERTIES TIMEOUT 20 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(openkj-rotation-display-test
         packaging/rotation_display_test.cpp src/rotationdisplay.cpp
+        src/nightendtimecontrol.cpp
         src/videodisplay.cpp src/xbrz.cpp
         src/models/tablemodelrotation.cpp src/okjtypes.cpp src/settings.cpp src/simplecrypt.cpp
         src/resources.qrc)

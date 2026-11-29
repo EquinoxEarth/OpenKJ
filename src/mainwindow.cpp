@@ -1,6 +1,7 @@
 #include <qglobal.h>
 #include "okjversion.h"
 #include "mainwindow.h"
+#include "nightendtimecontrol.h"
 #include "dlgregularhistory.h"
 #include "historyview.h"
 #include "ui_mainwindow.h"
@@ -569,6 +570,10 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
     ui->videoPreview->setFillOnPaint(true);
     cdgWindow = std::make_unique<DlgCdg>(m_mediaBackendKar, m_mediaBackendBm, nullptr, Qt::Window);
     m_rotationDisplay = std::make_unique<RotationDisplay>(m_rotModel);
+    auto *nightEndTime = new NightEndTimeControl({}, ui->rotgroupBox_2);
+    ui->verticalLayout_14->insertWidget(0, nightEndTime);
+    connect(nightEndTime, &NightEndTimeControl::endTimeChanged,
+            &m_rotModel, &TableModelRotation::setNightEndTime);
     ui->tableViewDB->hideColumn(TableModelKaraokeSongs::COL_ID);
     ui->tableViewDB->hideColumn(TableModelKaraokeSongs::COL_FILENAME);
     ui->tableViewQueue->hideColumn(TableModelQueueSongs::COL_ID);
@@ -1820,6 +1825,7 @@ void MainWindow::actionSettingsTriggered() {
         m_rotModel.invalidateWaitEstimates();
         updateRotationDuration();
     });
+    connect(settingsDialog, &QObject::destroyed, &m_rotModel, &TableModelRotation::invalidateWaitEstimates);
     connect(settingsDialog, &DlgSettings::requestServerIntervalChanged, &m_songbookApi, &OKJSongbookAPI::setInterval);
     connect(settingsDialog, &DlgSettings::shortcutsChanged, this, &MainWindow::shortcutsUpdated);
 
@@ -1999,6 +2005,8 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
         return;
     m_rotationDisplay->setCurrentSinger(m_curSinger, state == MediaBackend::PlayingState);
     if (state == MediaBackend::StoppedState) {
+        m_rotModel.setPlaybackActive(false);
+        m_rotModel.setCurRemainSecs(0);
         m_playingQueueSongId = -1;
         audioRecorder.stop();
         if (discardKaraokeStart() && !m_pendingKaraokePlayback)
@@ -2074,6 +2082,8 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
     }
     if (state == MediaBackend::PlayingState) {
         const bool resumed = std::exchange(m_karaokePlaybackActive, true);
+        m_rotModel.setCurRemainSecs(qMax<qint64>(0, m_mediaBackendKar.duration() - m_mediaBackendKar.position()) / 1000);
+        m_rotModel.setPlaybackActive(true);
         if (auto started = std::exchange(m_startingKaraokePlayback, std::nullopt)) {
             m_playingQueueSongId = started->song.id;
             recordKaraokeStart(*started);

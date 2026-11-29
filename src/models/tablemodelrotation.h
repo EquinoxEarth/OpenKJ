@@ -5,8 +5,10 @@
 #include <QDateTime>
 #include <QFont>
 #include <QImage>
+#include <QHash>
 #include <QItemDelegate>
 #include <QPainter>
+#include <QTimer>
 #include <spdlog/async_logger.h>
 #include <optional>
 #include "regularvenuetags.h"
@@ -44,7 +46,7 @@ class TableModelRotation : public QAbstractTableModel
 public:
     enum {COL_ID=0,COL_NAME,COL_POSITION,COL_NEXT_SONG,COL_REGULAR,COL_ADDTS,COL_DELETE,COL_PAUSE,COL_COUNT};
     enum {ADD_FAIR=0,ADD_BOTTOM,ADD_NEXT};
-    enum {VenueTagRole = Qt::UserRole + 1};
+    enum {VenueTagRole = Qt::UserRole + 1, LikelyPastEndTimeRole};
     okj::RotationSinger InvalidSinger {
         -1,
         "invalid",
@@ -77,6 +79,11 @@ public:
     [[nodiscard]] int positionWaitTime(int position) const;
     [[nodiscard]] int rotationDuration() const;
     void invalidateWaitEstimates();
+    void setNightEndTime(const QDateTime &endTime);
+    [[nodiscard]] QDateTime nightEndTime() const { return m_nightEndTime; }
+    [[nodiscard]] bool singerLikelyPastEndTime(int singerId,
+        const QDateTime &now = QDateTime::currentDateTime()) const;
+    void setPlaybackActive(bool active);
     [[nodiscard]] size_t singerCount();
     [[nodiscard]] const QList<okj::RotationSinger> &pausedSingers() const { return m_pausedSingers; }
     [[nodiscard]] bool pausedSingerExists(const QString &name) const;
@@ -102,7 +109,7 @@ public:
     void outputRotationDebug();
     void fixSingerPositions();
     void resizeIconsForFont(const QFont &font);
-    void setCurRemainSecs(const int secs) { m_remainSecs = secs; }
+    void setCurRemainSecs(int secs);
 
 private:
     std::string m_loggingPrefix{"[RotationModel]"};
@@ -115,6 +122,14 @@ private:
     QImage m_iconYellowCircle;
     int m_curFontHeight{0};
     int m_remainSecs{0};
+    bool m_playbackActive{false};
+    QDateTime m_nightEndTime;
+    QTimer m_nightEstimateTimer;
+    mutable bool m_nightEstimatesDirty{true};
+    mutable QHash<int, qint64> m_nextTurnWaitSeconds;
+    void rebuildNightEstimates() const;
+    void notifyNightEstimatesChanged();
+    [[nodiscard]] QString nightEstimateDescription(int singerId, const QDateTime &now) const;
     // Expected state after previously issued writes; refreshed by a database load.
     QList<okj::RotationSinger> m_expectedState;
     [[nodiscard]] int estimatedTurnSeconds(const okj::RotationSinger &singer) const;

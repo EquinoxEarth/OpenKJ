@@ -7,6 +7,7 @@
 #include <QMimeData>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <spdlog/spdlog.h>
 #include "logging.h"
 #include <chrono>
@@ -20,6 +21,15 @@ TableModelRotation::TableModelRotation(QObject *parent)
     resizeIconsForFont(m_settings.applicationFont());
     m_rotationTopSingerId = m_settings.lastRunRotationTopSingerId();
     m_treatAllSingersAsRegulars = m_settings.treatAllSingersAsRegs();
+    connect(this, &QAbstractItemModel::layoutChanged, this, [this] {
+        m_nightEstimatesDirty = true;
+    });
+    connect(this, &QAbstractItemModel::modelReset, this, [this] {
+        m_nightEstimatesDirty = true;
+    });
+    connect(this, &TableModelRotation::rotationModified, this, &TableModelRotation::invalidateWaitEstimates);
+    // The wall clock continues advancing while playback is paused or stopped.
+    connect(&m_nightEstimateTimer, &QTimer::timeout, this, &TableModelRotation::notifyNightEstimatesChanged);
 }
 
 QVariant TableModelRotation::headerData(int section, Qt::Orientation orientation, int role) const {
@@ -75,11 +85,17 @@ QVariant TableModelRotation::data(const QModelIndex &index, int role) const {
             if (index.column() == COL_NAME)
                 return venueTagForSinger(m_singers.at(index.row()));
             return {};
+        case LikelyPastEndTimeRole:
+            return singerLikelyPastEndTime(m_singers.at(index.row()).id);
         case Qt::AccessibleTextRole:
             if (index.column() == COL_NAME) {
                 const auto &singer = m_singers.at(index.row());
                 const auto tag = venueTagForSinger(singer);
-                return tag.isEmpty() ? singer.name : singer.name + u' ' + tag;
+                auto text = tag.isEmpty() ? singer.name : singer.name + u' ' + tag;
+                const auto estimate = nightEstimateDescription(singer.id, QDateTime::currentDateTime());
+                if (!estimate.isEmpty())
+                    text += u'\n' + estimate;
+                return text;
             }
             return {};
         case Qt::SizeHintRole:
@@ -95,6 +111,7 @@ QVariant TableModelRotation::data(const QModelIndex &index, int role) const {
         case Qt::ForegroundRole:
             if (m_singers.at(index.row()).id == m_currentSingerId && index.column() > 0)
                 return QColor("black");
+            return {};
         case Qt::DisplayRole:
             return getDisplayData(index);
         default:
@@ -214,6 +231,9 @@ QVariant TableModelRotation::getTooltipData(const QModelIndex &index) const {
         if (!tag.isEmpty())
             toolTipText += u'\n' + tr("Venue tags: %1").arg(tag);
     }
+    const auto estimate = nightEstimateDescription(singer.id, QDateTime::currentDateTime());
+    if (!estimate.isEmpty())
+        toolTipText += u'\n' + estimate;
     return QString(toolTipText);
 }
 
@@ -507,8 +527,94 @@ int TableModelRotation::estimatedTurnSeconds(const okj::RotationSinger &singer) 
 
 void TableModelRotation::invalidateWaitEstimates()
 {
+    m_nightEstimatesDirty = true;
     if (!m_singers.empty())
-        emit dataChanged(index(0, COL_ID), index(rowCount({}) - 1, COL_DELETE), {Qt::ToolTipRole});
+        emit dataChanged(index(0, COL_ID), index(rowCount({}) - 1, COL_COUNT - 1),
+                         {Qt::ToolTipRole, Qt::AccessibleTextRole, LikelyPastEndTimeRole});
+}
+
+void TableModelRotation::setNightEndTime(const QDateTime &endTime)
+{
+    if (m_nightEndTime == endTime)
+        return;
+    m_nightEndTime = endTime;
+    if (endTime.isValid())
+        m_nightEstimateTimer.start(1000);
+    else
+        m_nightEstimateTimer.stop();
+    invalidateWaitEstimates();
+}
+
+void TableModelRotation::setPlaybackActive(bool active)
+{
+    if (m_playbackActive == active)
+        return;
+    m_playbackActive = active;
+    m_nightEstimatesDirty = true;
+    if (m_nightEndTime.isValid())
+        notifyNightEstimatesChanged();
+}
+
+void TableModelRotation::setCurRemainSecs(int secs)
+{
+    secs = qMax(0, secs);
+    if (m_remainSecs == secs)
+        return;
+    m_remainSecs = secs;
+    m_nightEstimatesDirty = true;
+    if (m_nightEndTime.isValid())
+        notifyNightEstimatesChanged();
+}
+
+void TableModelRotation::rebuildNightEstimates() const
+{
+    if (!m_nightEstimatesDirty)
+        return;
+    m_nextTurnWaitSeconds.clear();
+    qint64 wait = m_playbackActive ? qint64(m_remainSecs) + m_settings.estimationSingerPad() : 0;
+    const bool includeEmpty = !m_settings.estimationSkipEmptySingers();
+    for (const int row : upcomingSingerPositions(int(m_singers.size()), includeEmpty)) {
+        const auto &singer = m_singers[row];
+        // The singer on stage already has their turn. Their future queued song
+        // belongs at the end of this order, so it cannot delay anybody else.
+        if (m_playbackActive && singer.id == m_currentSingerId)
+            continue;
+        m_nextTurnWaitSeconds.insert(singer.id, wait);
+        wait += estimatedTurnSeconds(singer);
+    }
+    m_nightEstimatesDirty = false;
+}
+
+bool TableModelRotation::singerLikelyPastEndTime(int singerId, const QDateTime &now) const
+{
+    if (!m_nightEndTime.isValid() || !now.isValid())
+        return false;
+    rebuildNightEstimates();
+    const auto turn = m_nextTurnWaitSeconds.constFind(singerId);
+    return turn != m_nextTurnWaitSeconds.cend() && now.addSecs(*turn) >= m_nightEndTime;
+}
+
+void TableModelRotation::notifyNightEstimatesChanged()
+{
+    if (!m_singers.empty())
+        emit dataChanged(index(0, COL_ID), index(rowCount({}) - 1, COL_COUNT - 1),
+                         {LikelyPastEndTimeRole, Qt::ToolTipRole, Qt::AccessibleTextRole});
+}
+
+QString TableModelRotation::nightEstimateDescription(int singerId, const QDateTime &now) const
+{
+    if (!m_nightEndTime.isValid())
+        return {};
+    rebuildNightEstimates();
+    const auto turn = m_nextTurnWaitSeconds.constFind(singerId);
+    if (turn == m_nextTurnWaitSeconds.cend())
+        return {};
+    const auto start = now.addSecs(*turn);
+    auto text = tr("Estimated next turn: %1. Night ends: %2.")
+        .arg(start.toString("ddd h:mm AP"), m_nightEndTime.toString("ddd h:mm AP"));
+    if (start >= m_nightEndTime)
+        text += u' ' + tr("Unlikely to sing before the end time.");
+    return text;
 }
 
 int TableModelRotation::rotationDuration() const {
@@ -631,6 +737,10 @@ void ItemDelegateRotation::resizeIconsForFont(const QFont &font) {
 
 void
 ItemDelegateRotation::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const {
+    painter->save();
+    const auto restorePainter = qScopeGuard([painter] { painter->restore(); });
+    if (index.data(TableModelRotation::LikelyPastEndTimeRole).toBool())
+        painter->setOpacity(painter->opacity() * 0.4);
     if (index.column() == TableModelRotation::COL_NAME) {
         const auto tag = index.data(TableModelRotation::VenueTagRole).toString();
         if (!tag.isEmpty()) {

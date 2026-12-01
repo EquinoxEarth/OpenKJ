@@ -5,10 +5,12 @@
 
 #include <QApplication>
 #include <QCheckBox>
-#include <QTimeEdit>
 #include <QDialog>
+#include <QFocusEvent>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMainWindow>
 #include <QMediaPlayer>
 #include <QSplitter>
 #include <QStandardItemModel>
@@ -24,6 +26,8 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolTip>
+#include <QToolButton>
 #include <QVariantAnimation>
 #include <QVideoFrame>
 #include <QVideoSink>
@@ -98,42 +102,76 @@ private slots:
     {
         NightEndTimeControl control;
         auto *enabled = control.findChild<QCheckBox *>("checkBoxNightEndTime");
-        auto *editor = control.findChild<QTimeEdit *>("timeEditNightEndTime");
+        auto *edit = control.findChild<QLineEdit *>("lineEditNightEndTime");
+        auto *set = control.findChild<QToolButton *>("buttonSetNightEndTime");
         QVERIFY(enabled);
-        QVERIFY(editor);
+        QVERIFY(edit);
+        QVERIFY(set);
         QVERIFY(!enabled->isChecked());
         QVERIFY(!control.endTime().isValid());
-        QVERIFY(!editor->isHidden());
-        QVERIFY(!editor->isEnabled());
+        QVERIFY(!edit->isHidden());
+        QVERIFY(!edit->isEnabled());
+        QVERIFY(edit->text().isEmpty());
+        QVERIFY(!set->isEnabled());
         QSignalSpy changed(&control, &NightEndTimeControl::endTimeChanged);
         TableModelRotation model;
         model.onRotationLoaded(timedSingers());
         connect(&control, &NightEndTimeControl::endTimeChanged, &model, &TableModelRotation::setNightEndTime);
 
-        // Programmatic edits while disabled do not enable a cutoff.
-        const auto now = QDateTime::currentDateTime();
-        const auto future = now.addSecs(3600).time();
-        editor->setTime(QTime(future.hour(), future.minute()));
+        // A finish event while disabled must not enable a cutoff.
+        QVERIFY(QMetaObject::invokeMethod(edit, "editingFinished"));
         QVERIFY(changed.isEmpty());
+        QVERIFY(!control.endTime().isValid());
 
         enabled->setChecked(true);
-        QVERIFY(control.endTime().isValid());
-        QVERIFY(control.endTime() > now);
-        QVERIFY(!editor->isHidden());
-        QVERIFY(editor->isEnabled());
-        QCOMPARE(changed.size(), 1);
-        QCOMPARE(model.nightEndTime(), control.endTime());
+        QVERIFY(!control.endTime().isValid());
+        QVERIFY(edit->isEnabled());
+        QVERIFY(set->isEnabled());
+        QVERIFY(edit->text().isEmpty());
+        QVERIFY(changed.isEmpty());
+        QVERIFY(!model.nightEndTime().isValid());
 
+        // Invalid input before the first accepted time restores the empty field.
+        QTest::keyClicks(edit, "25:99");
+        QTest::keyClick(edit, Qt::Key_Return);
+        QVERIFY(edit->text().isEmpty());
+        QVERIFY(!control.endTime().isValid());
+        QVERIFY(changed.isEmpty());
+        QVERIFY(!QToolTip::text().isEmpty());
+        QToolTip::hideText();
+
+        // The entire value can be replaced; typing alone does not move the cutoff.
+        QTest::keyClicks(edit, "23:30");
+        QCOMPARE(edit->text(), QString("23:30"));
+        QVERIFY(!control.endTime().isValid());
+        QVERIFY(changed.isEmpty());
         const auto beforeEdit = QDateTime::currentDateTime();
-        const auto earlier = beforeEdit.addSecs(-3600).time();
-        editor->setTime(QTime(earlier.hour(), earlier.minute()));
+        QTest::keyClick(edit, Qt::Key_Return);
         const auto afterEdit = QDateTime::currentDateTime();
         const auto cutoff = control.endTime();
-        QVERIFY(cutoff == NightEndTimeControl::nextOccurrence(editor->time(), beforeEdit)
-                || cutoff == NightEndTimeControl::nextOccurrence(editor->time(), afterEdit));
-        QCOMPARE(changed.size(), 2);
+        QVERIFY(cutoff == NightEndTimeControl::nextOccurrence(QTime(23, 30), beforeEdit)
+                || cutoff == NightEndTimeControl::nextOccurrence(QTime(23, 30), afterEdit));
+        QCOMPARE(edit->text(), QString("11:30 PM"));
+        QCOMPARE(changed.size(), 1);
+        const auto acceptedSignalCount = changed.size();
         QCOMPARE(changed.last().first().toDateTime(), cutoff);
         QCOMPARE(model.nightEndTime(), cutoff);
+
+        // Focus loss after Enter must not resolve or emit the accepted value again.
+        QFocusEvent focusOut(QEvent::FocusOut, Qt::TabFocusReason);
+        QApplication::sendEvent(edit, &focusOut);
+        QCOMPARE(control.endTime(), cutoff);
+        QCOMPARE(changed.size(), acceptedSignalCount);
+
+        edit->selectAll();
+        QTest::keyClicks(edit, "25:99");
+        QTest::keyClick(edit, Qt::Key_Return);
+        QCOMPARE(edit->text(), QString("11:30 PM"));
+        QCOMPARE(control.endTime(), cutoff);
+        QCOMPARE(model.nightEndTime(), cutoff);
+        QCOMPARE(changed.size(), acceptedSignalCount);
+        QVERIFY(!QToolTip::text().isEmpty());
+        QToolTip::hideText();
 
         // A time-only cutoff stays on its resolved date after it passes.
         QVERIFY(model.singerLikelyPastEndTime(10, cutoff.addSecs(1)));
@@ -142,12 +180,189 @@ private slots:
 
         enabled->setChecked(false);
         QVERIFY(!control.endTime().isValid());
-        QVERIFY(!editor->isHidden());
-        QVERIFY(!editor->isEnabled());
+        QVERIFY(!edit->isHidden());
+        QVERIFY(!edit->isEnabled());
+        QVERIFY(!set->isEnabled());
+        QCOMPARE(edit->text(), QString("11:30 PM"));
         QVERIFY(!changed.last().first().toDateTime().isValid());
         QVERIFY(!model.nightEndTime().isValid());
         NightEndTimeControl reopened;
         QVERIFY(!reopened.endTime().isValid());
+        QVERIFY(reopened.findChild<QLineEdit *>("lineEditNightEndTime")->text().isEmpty());
+    }
+
+    void nightEndTimeControlRetainsItsDateUntilReenabled()
+    {
+        auto initial = QDateTime::currentDateTime().addDays(-2);
+        initial.setTime(QTime(0, 37));
+        NightEndTimeControl control(initial);
+        auto *enabled = control.findChild<QCheckBox *>("checkBoxNightEndTime");
+        auto *edit = control.findChild<QLineEdit *>("lineEditNightEndTime");
+        auto *set = control.findChild<QToolButton *>("buttonSetNightEndTime");
+        QVERIFY(enabled);
+        QVERIFY(edit);
+        QVERIFY(set);
+        QVERIFY(enabled->isChecked());
+        QVERIFY(edit->isEnabled());
+        QVERIFY(set->isEnabled());
+        QCOMPARE(edit->text(), QString("12:37 AM"));
+        QCOMPARE(control.endTime(), initial);
+        QSignalSpy changed(&control, &NightEndTimeControl::endTimeChanged);
+
+        // Merely entering and leaving the field must retain a cutoff that passed.
+        QTest::keyClick(edit, Qt::Key_Return);
+        QVERIFY(QMetaObject::invokeMethod(edit, "editingFinished"));
+        QCOMPARE(control.endTime(), initial);
+        QVERIFY(changed.isEmpty());
+
+        enabled->setChecked(false);
+        QVERIFY(!control.endTime().isValid());
+        const auto beforeEnable = QDateTime::currentDateTime();
+        enabled->setChecked(true);
+        const auto afterEnable = QDateTime::currentDateTime();
+        QVERIFY(control.endTime() == NightEndTimeControl::nextOccurrence(QTime(0, 37), beforeEnable)
+                || control.endTime() == NightEndTimeControl::nextOccurrence(QTime(0, 37), afterEnable));
+        QCOMPARE(edit->text(), QString("12:37 AM"));
+        QCOMPARE(changed.size(), 2);
+    }
+
+    void nightEndTimeControlSelectsAndSubmitsText()
+    {
+        QMainWindow window;
+        auto *central = new QWidget(&window);
+        window.setCentralWidget(central);
+        auto *layout = new QVBoxLayout(central);
+        auto *control = new NightEndTimeControl({}, central);
+        auto *outside = new QLineEdit(central);
+        layout->addWidget(control);
+        layout->addWidget(outside);
+        auto *enabled = control->findChild<QCheckBox *>("checkBoxNightEndTime");
+        auto *edit = control->findChild<QLineEdit *>("lineEditNightEndTime");
+        auto *set = control->findChild<QToolButton *>("buttonSetNightEndTime");
+        QVERIFY(enabled);
+        QVERIFY(edit);
+        QVERIFY(set);
+        QCOMPARE(set->focusPolicy(), Qt::NoFocus);
+        QSignalSpy changed(control, &NightEndTimeControl::endTimeChanged);
+        window.resize(520, 130);
+        window.show();
+        window.activateWindow();
+        outside->setFocus();
+        QTRY_VERIFY(outside->hasFocus());
+
+        QTest::mouseClick(enabled, Qt::LeftButton);
+        QVERIFY(enabled->isChecked());
+        QVERIFY(edit->text().isEmpty());
+        QVERIFY(!control->endTime().isValid());
+        QVERIFY(changed.isEmpty());
+
+        QTest::mouseClick(edit, Qt::LeftButton);
+        QTRY_VERIFY(edit->hasFocus());
+        QTest::keyClicks(edit, "1130a");
+        QVERIFY(!control->endTime().isValid());
+        QVERIFY(changed.isEmpty());
+        QVERIFY(!edit->hasSelectedText());
+        // A second click selects the whole time even though the field has focus.
+        QTest::mouseClick(edit, Qt::LeftButton, Qt::NoModifier, QPoint(3, edit->height() / 2));
+        QCOMPARE(edit->selectedText(), QString("1130a"));
+
+        QTest::keyClick(edit, Qt::Key_Return);
+        QCOMPARE(edit->text(), QString("11:30 AM"));
+        QCOMPARE(control->endTime().time(), QTime(11, 30));
+        QTRY_VERIFY(window.hasFocus());
+        QVERIFY(!edit->hasFocus());
+        QCOMPARE(changed.size(), 1);
+        const auto morningCutoff = control->endTime();
+        set->click();
+        QCOMPARE(control->endTime(), morningCutoff);
+        QCOMPARE(changed.size(), 1);
+
+        QTest::mouseClick(edit, Qt::LeftButton);
+        QTRY_VERIFY(edit->hasFocus());
+        QCOMPARE(edit->selectedText(), QString("11:30 AM"));
+        QTest::keyClicks(edit, "1130p");
+        QCOMPARE(control->endTime(), morningCutoff);
+        QTest::mouseClick(set, Qt::LeftButton);
+        QCOMPARE(edit->text(), QString("11:30 PM"));
+        QCOMPARE(control->endTime().time(), QTime(23, 30));
+        QTRY_VERIFY(window.hasFocus());
+        QVERIFY(!edit->hasFocus());
+        QVERIFY(!set->hasFocus());
+        QCOMPARE(changed.size(), 2);
+
+        // Clicking away commits the edit and leaves focus at the clicked widget.
+        QTest::mouseClick(edit, Qt::LeftButton);
+        QTRY_VERIFY(edit->hasFocus());
+        QCOMPARE(edit->selectedText(), QString("11:30 PM"));
+        QTest::keyClicks(edit, "130a");
+        QTest::mouseClick(outside, Qt::LeftButton);
+        QTRY_VERIFY(outside->hasFocus());
+        QCOMPARE(edit->text(), QString("1:30 AM"));
+        QCOMPARE(control->endTime().time(), QTime(1, 30));
+        QCOMPARE(changed.size(), 3);
+    }
+
+    void nightEndTimeParsesText_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("reference");
+        QTest::addColumn<QString>("expected");
+        const QString evening("2026-11-29T22:00:00Z");
+        const QString morning("2026-11-29T10:00:00Z");
+        QTest::newRow("hour-with-am") << QString("1am") << evening << QString("2026-11-30T01:00:00Z");
+        QTest::newRow("compact-am") << QString("130am") << evening << QString("2026-11-30T01:30:00Z");
+        QTest::newRow("colon-pm") << QString("1:30 pm") << morning << QString("2026-11-29T13:30:00Z");
+        QTest::newRow("short-compact-am") << QString("1130a") << morning << QString("2026-11-29T11:30:00Z");
+        QTest::newRow("short-colon-am") << QString("11:30a") << morning << QString("2026-11-29T11:30:00Z");
+        QTest::newRow("short-compact-pm") << QString("1130p") << morning << QString("2026-11-29T23:30:00Z");
+        QTest::newRow("short-colon-pm") << QString("11:30p") << morning << QString("2026-11-29T23:30:00Z");
+        QTest::newRow("short-trim-and-case") << QString("  11:30 P  ") << morning << QString("2026-11-29T23:30:00Z");
+        QTest::newRow("short-midnight") << QString("12a") << evening << QString("2026-11-30T00:00:00Z");
+        QTest::newRow("short-noon") << QString("12p") << morning << QString("2026-11-29T12:00:00Z");
+        QTest::newRow("trim-and-case") << QString("  1:30 PM  ") << morning << QString("2026-11-29T13:30:00Z");
+        QTest::newRow("dotted-am") << QString("1:30 a.m.") << evening << QString("2026-11-30T01:30:00Z");
+        QTest::newRow("dotted-pm") << QString("1:30 p.m.") << morning << QString("2026-11-29T13:30:00Z");
+        QTest::newRow("24h-colon") << QString("23:30") << evening << QString("2026-11-29T23:30:00Z");
+        QTest::newRow("24h-compact") << QString("2330") << evening << QString("2026-11-29T23:30:00Z");
+        QTest::newRow("24h-hour") << QString("23") << evening << QString("2026-11-29T23:00:00Z");
+        QTest::newRow("ambiguous-evening") << QString("1:30") << evening << QString("2026-11-30T01:30:00Z");
+        QTest::newRow("ambiguous-morning") << QString("1:30") << morning << QString("2026-11-29T13:30:00Z");
+        QTest::newRow("ambiguous-compact") << QString("130") << morning << QString("2026-11-29T13:30:00Z");
+        QTest::newRow("ambiguous-four-digits") << QString("0130") << evening << QString("2026-11-30T01:30:00Z");
+        QTest::newRow("ambiguous-hour") << QString("1") << morning << QString("2026-11-29T13:00:00Z");
+        QTest::newRow("ambiguous-noon") << QString("12") << morning << QString("2026-11-29T12:00:00Z");
+        QTest::newRow("ambiguous-midnight") << QString("12") << evening << QString("2026-11-30T00:00:00Z");
+        QTest::newRow("explicit-midnight") << QString("12am") << evening << QString("2026-11-30T00:00:00Z");
+        QTest::newRow("explicit-noon") << QString("12pm") << morning << QString("2026-11-29T12:00:00Z");
+        QTest::newRow("named-midnight") << QString("midnight") << evening << QString("2026-11-30T00:00:00Z");
+        QTest::newRow("named-noon") << QString("noon") << morning << QString("2026-11-29T12:00:00Z");
+        QTest::newRow("zero-hour") << QString("0") << evening << QString("2026-11-30T00:00:00Z");
+        QTest::newRow("zero-compact") << QString("0030") << evening << QString("2026-11-30T00:30:00Z");
+        QTest::newRow("explicit-exact-time") << QString("1am") << QString("2026-11-29T01:00:00Z")
+            << QString("2026-11-30T01:00:00Z");
+        QTest::newRow("ambiguous-exact-time") << QString("1") << QString("2026-11-29T01:00:00Z")
+            << QString("2026-11-29T13:00:00Z");
+        QTest::newRow("same-minute-passed") << QString("1am") << QString("2026-11-29T01:00:30Z")
+            << QString("2026-11-30T01:00:00Z");
+        QTest::newRow("year-rollover") << QString("0:00") << QString("2026-12-31T23:45:00Z")
+            << QString("2027-01-01T00:00:00Z");
+
+        const QStringList invalid{"", " ", "later", "-1", "+1", "24", "24:00", "2400", "25:99",
+                                  "1:60", "160am", "0am", "13pm", "23:30pm", "1:3", "1:300",
+                                  "123:45", "12345", "1:30:00", "1.30", "1:30 pm today", "am",
+                                  "0a", "13p", "1130px", "11:30a today"};
+        for (int i = 0; i < invalid.size(); ++i)
+            QTest::newRow(qPrintable(QString("invalid-%1").arg(i))) << invalid[i] << evening << QString{};
+    }
+
+    void nightEndTimeParsesText()
+    {
+        QFETCH(QString, text);
+        QFETCH(QString, reference);
+        QFETCH(QString, expected);
+        const auto now = QDateTime::fromString(reference, Qt::ISODate);
+        QCOMPARE(NightEndTimeControl::parseTimeText(text, now), QDateTime::fromString(expected, Qt::ISODate));
+        QVERIFY(!NightEndTimeControl::parseTimeText(text, {}).isValid());
     }
 
     void nightEndTimeResolvesToTheNextOccurrence_data()

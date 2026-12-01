@@ -332,9 +332,8 @@ private slots:
     void stopSfxPlayback();
     void removeSfxButton();
     static void showAlert(const QString &title, const QString &message);
-    void tableViewRotationCurrentChanged(const QModelIndex &cur, const QModelIndex &prev);
     void updateRotationDuration();
-    void rotationSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected);
+    void rotationSelectionChanged();
     void lineEditBmSearchChanged(const QString &arg1);
     void btnRotTopClicked();
     void btnRotUpClicked();
@@ -379,7 +378,6 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
     void tableViewQueueSelChanged();
     void tableViewPlaylistSelectionChanged();
-    void tableViewRotationSelChanged();
 
     void autosizeKaraokeDbCols() const;
 };

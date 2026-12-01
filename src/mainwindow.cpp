@@ -891,8 +891,6 @@ void MainWindow::setupConnections() {
 
     connect(ui->actionSong_Shop, &QAction::triggered, [&]() { show(); });
     connect(&m_qModel, &TableModelQueueSongs::filesDroppedOnSinger, this, &MainWindow::filesDroppedOnQueue);
-    connect(ui->tableViewRotation->selectionModel(), &QItemSelectionModel::currentChanged, this,
-            &MainWindow::tableViewRotationCurrentChanged);
     connect(&m_tableModelPlaylistSongs, &TableModelPlaylistSongs::playlistEdited, this, [this] {
         checkBoxBmBreakToggled(ui->checkBoxBmBreak->isChecked());
     });
@@ -927,7 +925,7 @@ void MainWindow::setupConnections() {
     });
     connect(&m_dlgRegularSingers, &DlgRegularSingers::rotationSingerRenamed, this,
             [this](int singerId, const QString &name) {
-        if (ui->tableViewRotation->currentIndex().data(Qt::UserRole).toInt() == singerId) {
+        if (m_qModel.getSingerId() == singerId) {
             const QSignalBlocker block(ui->lineEditHistorySearch);
             ui->lineEditHistorySearch->clear();
             m_historySongsModel.loadSinger(name);
@@ -939,11 +937,17 @@ void MainWindow::setupConnections() {
         updateRotationDuration();
         m_rotModel.layoutChanged();
     });
-    connect(ui->tableViewRotation->selectionModel(), &QItemSelectionModel::selectionChanged, this,
-            &MainWindow::rotationSelectionChanged);
+    auto *rotationSelection = ui->tableViewRotation->selectionModel();
+    connect(rotationSelection, &QItemSelectionModel::selectionChanged, this, &MainWindow::rotationSelectionChanged);
+    connect(rotationSelection, &QItemSelectionModel::currentChanged, this,
+            [this, rotationSelection](const QModelIndex &current) {
+        // Restoring focus can move Qt's current index without selecting a singer.
+        if (rotationSelection->isSelected(current))
+            rotationSelectionChanged();
+    });
+    connect(&m_rotModel, &QAbstractItemModel::modelReset, this, &MainWindow::rotationSelectionChanged);
     connect(ui->tableViewQueue->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::tableViewQueueSelChanged);
     connect(ui->tableViewBmPlaylist->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::tableViewPlaylistSelectionChanged);
-    connect(ui->tableViewRotation->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::tableViewRotationSelChanged);
     connect(&m_tableModelPlaylistSongs, &TableModelPlaylistSongs::playingPlSongIdChanged, &m_itemDelegatePlSongs,
             &ItemDelegatePlaylistSongs::setPlayingPlSongId);
     connect(&m_qModel, &TableModelQueueSongs::qSongsMoved, [&](auto startRow, auto startCol, auto endRow, auto endCol) {
@@ -1131,24 +1135,44 @@ void MainWindow::setupConnections() {
 
 }
 
-void MainWindow::tableViewRotationSelChanged() {
-    if (ui->tableViewRotation->selectionModel()->selectedRows().empty()) {
-        ui->btnRotBottom->setEnabled(false);
-        ui->btnRotDown->setEnabled(false);
-        ui->btnRotTop->setEnabled(false);
-        ui->btnRotUp->setEnabled(false);
+void MainWindow::rotationSelectionChanged()
+{
+    const auto *selection = ui->tableViewRotation->selectionModel();
+    const auto rows = selection->selectedRows();
+    ui->btnRotTop->setEnabled(!rows.empty());
+    ui->btnRotBottom->setEnabled(!rows.empty());
+    ui->btnRotUp->setEnabled(rows.size() == 1);
+    ui->btnRotDown->setEnabled(rows.size() == 1);
+
+    if (rows.empty()) {
+        if (m_qModel.getSingerId() >= 0)
+            m_qModel.loadSinger(-1);
+        ui->gbxQueue->setTitle(tr("Song Queue"));
         ui->tabWidgetQueue->hide();
         ui->labelNoSinger->show();
-    } else if (ui->tableViewRotation->selectionModel()->selectedRows().size() == 1) {
-        ui->btnRotBottom->setEnabled(true);
-        ui->btnRotDown->setEnabled(true);
-        ui->btnRotTop->setEnabled(true);
-        ui->btnRotUp->setEnabled(true);
-    } else {
-        ui->btnRotBottom->setEnabled(true);
-        ui->btnRotDown->setEnabled(false);
-        ui->btnRotTop->setEnabled(true);
-        ui->btnRotUp->setEnabled(false);
+        return;
+    }
+
+    const auto current = selection->currentIndex();
+    const auto index = selection->isSelected(current) ? current : rows.first();
+    const auto &singer = m_rotModel.getSinger(index.data(Qt::UserRole).toInt());
+    if (m_qModel.getSingerId() != singer.id)
+        m_qModel.loadSinger(singer.id);
+    if (singer.name != m_historySongsModel.currentSingerName()) {
+        const QSignalBlocker block(ui->lineEditHistorySearch);
+        ui->lineEditHistorySearch->clear();
+        m_historySongsModel.loadSinger(singer.name);
+    }
+    if (!m_settings.treatAllSingersAsRegs() && !singer.regular)
+        ui->tabWidgetQueue->removeTab(1);
+    else if (ui->tabWidgetQueue->count() == 1)
+        ui->tabWidgetQueue->addTab(m_historyTabWidget, tr("History"));
+
+    ui->gbxQueue->setTitle(tr("Song Queue - %1").arg(singer.name));
+    if (ui->tabWidgetQueue->isHidden()) {
+        ui->tabWidgetQueue->show();
+        ui->labelNoSinger->hide();
+        m_queueLayout.schedule();
     }
 }
 
@@ -1203,10 +1227,6 @@ void MainWindow::initDatabaseWorker() {
     connect(m_dbWorker, &DatabaseWorker::singerPauseFinished, this, [this](int singerId) {
         if (m_singerPausePending == singerId)
             m_singerPausePending = -1;
-        if (!ui->tableViewRotation->selectionModel()->hasSelection()) {
-            m_qModel.loadSinger(-1);
-            tableViewRotationSelChanged();
-        }
     });
     connect(m_dbWorker, &DatabaseWorker::queueLoaded, &m_qModel, &TableModelQueueSongs::onQueueLoaded);
 
@@ -1890,17 +1910,11 @@ void MainWindow::actionSettingsTriggered() {
 }
 
 void MainWindow::songDroppedOnSinger(const int &singerId, const int &songId, const int &dropRow) {
-    // Append before switching queues: loadSinger() completes asynchronously.
+    if (!m_rotModel.index(dropRow, TableModelRotation::COL_ID).isValid())
+        return;
+    // Append before selecting the row, which requests the destination queue.
     m_qModel.songAddSlot(songId, singerId);
-    m_qModel.loadSinger(singerId);
-    ui->tableViewRotation->clearSelection();
-    auto selectionModel = ui->tableViewRotation->selectionModel();
-    QModelIndex topLeft;
-    QModelIndex bottomRight;
-    topLeft = m_rotModel.index(dropRow, 0, QModelIndex());
-    bottomRight = m_rotModel.index(dropRow, 4, QModelIndex());
-    QItemSelection selection(topLeft, bottomRight);
-    selectionModel->select(selection, QItemSelectionModel::Select);
+    ui->tableViewRotation->selectRow(dropRow);
 }
 
 void MainWindow::tableViewQueueClicked(const QModelIndex &index) {
@@ -3722,29 +3736,6 @@ void MainWindow::showAlert(const QString &title, const QString &message) {
     msgBox.exec();
 }
 
-void MainWindow::tableViewRotationCurrentChanged(const QModelIndex &cur, const QModelIndex &prev) {
-    Q_UNUSED(prev)
-    m_qModel.loadSinger(cur.data(Qt::UserRole).toInt());
-    const auto singerName = m_rotModel.getSinger(cur.data(Qt::UserRole).toInt()).name;
-    if (singerName != m_historySongsModel.currentSingerName()) {
-        const QSignalBlocker block(ui->lineEditHistorySearch);
-        ui->lineEditHistorySearch->clear();
-    }
-    m_historySongsModel.loadSinger(singerName);
-    if (!m_settings.treatAllSingersAsRegs() && !cur.sibling(cur.row(), TableModelRotation::COL_REGULAR).data().toBool())
-        ui->tabWidgetQueue->removeTab(1);
-    else if (ui->tabWidgetQueue->count() == 1) {
-        ui->tabWidgetQueue->addTab(m_historyTabWidget, "History");
-    }
-    ui->gbxQueue->setTitle(
-            QString("Song Queue - " + cur.sibling(cur.row(), TableModelRotation::COL_NAME).data().toString()));
-    if (!ui->tabWidgetQueue->isVisible()) {
-        ui->tabWidgetQueue->setVisible(true);
-        ui->labelNoSinger->setVisible(false);
-        m_queueLayout.schedule();
-    }
-}
-
 void MainWindow::connectDurationScanStatus() {
     connect(m_lazyDurationUpdater.get(), &LazyDurationUpdateController::scanStarted, this, [this] {
         stopLibraryNormalization();
@@ -3948,18 +3939,6 @@ void MainWindow::updateRotationDuration() {
         text = " Rotation Duration: 0 min";
     m_labelRotationDuration.setText(text);
     m_rotationDisplay->updateSummary(secs);
-}
-
-void MainWindow::rotationSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected) {
-    if (selected.empty()) {
-        m_logger->trace("{} Rotation Selection Cleared!", m_loggingPrefix);
-        m_qModel.loadSinger(-1);
-        ui->tableViewRotation->reset();
-        ui->gbxQueue->setTitle("Song Queue");
-        ui->tabWidgetQueue->setVisible(false);
-        ui->labelNoSinger->setVisible(true);
-    }
-    m_logger->trace("{} Rotation Selection Changed", m_loggingPrefix);
 }
 
 void MainWindow::lineEditBmSearchChanged(const QString &arg1) {

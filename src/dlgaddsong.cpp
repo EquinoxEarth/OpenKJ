@@ -30,8 +30,7 @@ DlgAddSong::DlgAddSong(TableModelRotation &rotationModel, TableModelQueueSongs &
     ui->comboBoxPosition->addItem(tr("Next"));
     ui->comboBoxPosition->setCurrentIndex(m_settings.lastSingerAddPositionType());
 
-    auto rotSingers = m_rotModel.singers();
-    rotSingers.sort(Qt::CaseInsensitive);
+    const auto rotSingers = m_rotModel.singers();
     ui->listWidgetRotSingers->addItems(rotSingers);
     for (int row = 0; row < ui->listWidgetRotSingers->count(); ++row) {
         auto *item = ui->listWidgetRotSingers->item(row);

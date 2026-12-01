@@ -123,7 +123,6 @@ int main(int argc, char **argv)
                     QTest::qWait(10);
                     continue;
                 }
-                require(list->item(0)->text().startsWith("Singer 01"), "List must preserve alphabetical ordering");
                 const auto first = list->visualItemRect(list->item(0));
                 require(first.size() == list->item(0)->sizeHint(), "Item selection must fill the entire row cell");
                 const int visibleColumns = std::min((count + 9) / 10, std::max(1, list->viewport()->width() / first.width()));
@@ -132,6 +131,8 @@ int main(int argc, char **argv)
                 // Different name lengths must share the width of the longest name,
                 // including columns that contain only shorter names.
                 for (int row = 0; row < count; ++row) {
+                    require(list->item(row)->text() == singers.at(row).name,
+                            "List must follow the rotation order");
                     const auto rect = list->visualItemRect(list->item(row));
                     require(rect.width() == list->item(row)->sizeHint().width(), "Selection must use the column's measured width");
                     require(rect.width() >= list->fontMetrics().horizontalAdvance(list->item(row)->text()),
@@ -177,9 +178,9 @@ int main(int argc, char **argv)
                     QTest::keyClick(list, Qt::Key_Return);
                 else
                     QTest::mouseClick(dialog->findChild<QPushButton *>("pushButtonAdd"), Qt::LeftButton);
-                require(singerId == 101 + selected && songId == 777 && keyChange == -3 && requests == 1,
+                require(singerId == singers.at(selected).id && songId == 777 && keyChange == -3 && requests == 1,
                         "Add must target the selected singer ID and preserve song/key");
-                require(position == count - 1 - selected, "Add must preserve the rotation-position notification");
+                require(position == singers.at(selected).position, "Add must preserve the rotation-position notification");
                 QObject::disconnect(request);
                 QTest::qWait(10);
             }

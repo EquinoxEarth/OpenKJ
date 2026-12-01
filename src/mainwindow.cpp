@@ -669,7 +669,7 @@ void MainWindow::loadSettings() {
     m_mediaBackendKar.setUseFader(m_settings.audioUseFader());
     m_mediaBackendKar.setUseSilenceDetection(m_settings.audioDetectSilence());
     m_mediaBackendBm.setUseFader(m_settings.audioUseFaderBm());
-    m_mediaBackendBm.setUseSilenceDetection(m_settings.audioDetectSilenceBm());
+    m_mediaBackendBm.setBreakMusicCrossfadeSeconds(m_settings.breakMusicCrossfadeSeconds());
     m_settings.restoreWindowState(requestsDialog.get());
     m_settings.restoreWindowState(dbDialog.get());
     m_settings.restoreSplitterState(ui->splitter);
@@ -839,7 +839,19 @@ void MainWindow::setupConnections() {
         if (!m_shuttingDown)
             audioError(message);
     }, Qt::QueuedConnection);
-    connect(&m_mediaBackendBm, &MediaBackend::silenceDetected, this, &MainWindow::silenceDetectedBm);
+    connect(&m_mediaBackendBm, &MediaBackend::crossfadeRequested, this, [this](qint64 durationMs) {
+        if (m_shuttingDown || ui->checkBoxBmBreak->isChecked())
+            return;
+        const auto next = m_tableModelPlaylistSongs.getNextPlSong();
+        if (!next)
+            return;
+        // Copy before loading: model signals may refresh the playlist.
+        const auto song = next->get();
+        if (m_mediaBackendBm.crossfadeTo(song.path, durationMs)) {
+            m_tableModelPlaylistSongs.setCurrentPosition(m_tableModelPlaylistSongs.getSongPositionById(song.id));
+            bmMediaStateChanged(MediaBackend::PlayingState);
+        }
+    });
     connect(&m_mediaBackendBm, &MediaBackend::hasActiveVideoChanged, [&](const bool &isActive) {
         m_bmHasActiveVideo = isActive;
         hasActiveVideoChanged();
@@ -1872,8 +1884,8 @@ void MainWindow::actionSettingsTriggered() {
     connect(settingsDialog, &DlgSettings::audioSilenceDetectChanged, &m_mediaBackendKar,
             &MediaBackend::setUseSilenceDetection);
     connect(settingsDialog, &DlgSettings::audioUseFaderChangedBm, &m_mediaBackendBm, &MediaBackend::setUseFader);
-    connect(settingsDialog, &DlgSettings::audioSilenceDetectChangedBm, &m_mediaBackendBm,
-            &MediaBackend::setUseSilenceDetection);
+    connect(settingsDialog, &DlgSettings::breakMusicCrossfadeChanged, &m_mediaBackendBm,
+            &MediaBackend::setBreakMusicCrossfadeSeconds);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_itemDelegatePlSongs, &ItemDelegatePlaylistSongs::resizeIconsForFont);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_qDelegate, &ItemDelegateQueueSongs::resizeIconsForFont);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_rotDelegate, &ItemDelegateRotation::resizeIconsForFont);
@@ -2263,14 +2275,6 @@ void MainWindow::silenceDetectedKar() {
     m_mediaBackendKar.rawStop();
     if (!m_pendingKaraokePlayback)
         restoreBreakMusicVolume();
-}
-
-void MainWindow::silenceDetectedBm() {
-    if (m_mediaBackendBm.position() > 10000 && m_mediaBackendBm.position() < (m_mediaBackendBm.duration() - 3)) {
-        m_logger->info("{} Break music silence detected, reporting EndOfMediaState to trigger playlist advance",
-                       m_loggingPrefix);
-        bmMediaStateChanged(MediaBackend::EndOfMediaState);
-    }
 }
 
 void MainWindow::tableViewDBContextMenuRequested(const QPoint &pos) {

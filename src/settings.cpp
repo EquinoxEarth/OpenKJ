@@ -31,6 +31,7 @@
 #include <QDataStream>
 #include <QFontDatabase>
 #include <QUuid>
+#include <cmath>
 #include <fstream>
 
 #ifdef Q_OS_WIN
@@ -1292,19 +1293,21 @@ bool Settings::audioDetectSilence()
     return settings->value("audioDetectSilence", false).toBool();
 }
 
-bool Settings::audioDetectSilenceBm()
-{
-    return settings->value("audioDetectSilenceBm", false).toBool();
-}
-
 void Settings::setAudioDetectSilence(bool enabled)
 {
     settings->setValue("audioDetectSilence", enabled);
 }
 
-void Settings::setAudioDetectSilenceBm(bool enabled)
+double Settings::breakMusicCrossfadeSeconds()
 {
-    settings->setValue("audioDetectSilenceBm", enabled);
+    const double seconds = settings->value("breakMusicCrossfadeSeconds", 2.0).toDouble();
+    return std::isfinite(seconds) ? qBound(0.0, seconds, 30.0) : 2.0;
+}
+
+void Settings::setBreakMusicCrossfadeSeconds(double seconds)
+{
+    settings->setValue("breakMusicCrossfadeSeconds",
+                       std::isfinite(seconds) ? qBound(0.0, seconds, 30.0) : 2.0);
 }
 
 QString Settings::audioOutputDevice()

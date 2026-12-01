@@ -32,6 +32,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QUuid>
 #include <cstdio>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -241,6 +242,40 @@ static void checkSettingsOwnershipAndPersistence()
     QFile saved(path);
     require(saved.open(QIODevice::ReadOnly) && saved.readAll().contains(token.toUtf8()),
             "Settings must actually be written to disk");
+}
+
+static void checkBreakMusicCrossfadeSettings()
+{
+    Settings settings;
+    auto *storage = settings.findChild<QSettings *>();
+    require(storage, "Crossfade settings must have owned storage");
+    const QString key = "breakMusicCrossfadeSeconds";
+    const bool existed = storage->contains(key);
+    const auto original = storage->value(key);
+    const auto restore = qScopeGuard([&] {
+        if (existed)
+            storage->setValue(key, original);
+        else
+            storage->remove(key);
+        storage->sync();
+    });
+    storage->remove(key);
+    require(settings.breakMusicCrossfadeSeconds() == 2.0, "Break Music crossfade must default to two seconds");
+    settings.setBreakMusicCrossfadeSeconds(0.0);
+    require(settings.breakMusicCrossfadeSeconds() == 0.0, "Zero must persist as disabled crossfade");
+    settings.setBreakMusicCrossfadeSeconds(-2.0);
+    require(settings.breakMusicCrossfadeSeconds() == 0.0, "Negative crossfade times must clamp to zero");
+    settings.setBreakMusicCrossfadeSeconds(45.0);
+    require(settings.breakMusicCrossfadeSeconds() == 30.0, "Crossfade settings must have a bounded maximum");
+    settings.setBreakMusicCrossfadeSeconds(std::numeric_limits<double>::quiet_NaN());
+    require(settings.breakMusicCrossfadeSeconds() == 2.0, "Invalid crossfade values must use the safe default");
+    storage->setValue(key, -5.0);
+    require(settings.breakMusicCrossfadeSeconds() == 0.0, "Invalid stored durations must also be bounded");
+    settings.setBreakMusicCrossfadeSeconds(3.5);
+    settings.sync();
+    Settings reopened;
+    require(reopened.breakMusicCrossfadeSeconds() == 3.5,
+            "Fractional crossfade durations must survive reopening settings");
 }
 
 static void checkVideoSettingsReuse()
@@ -471,7 +506,307 @@ struct MediaBackendTestAccess {
     {
         return graphics ? backend.m_cdgPipeline : backend.m_pipeline;
     }
+    static GstElement *outgoing(const MediaBackend &backend) { return backend.m_outgoingPipeline; }
+    static GstElement *volume(const MediaBackend &backend, bool outgoing)
+    {
+        return outgoing ? backend.m_outgoingVolume : backend.m_volumeElement;
+    }
+    static GstElement *equalizer(const MediaBackend &backend, bool outgoing)
+    {
+        return outgoing ? backend.m_outgoingEq : backend.m_eq;
+    }
+    static QVariantAnimation &crossfadeRamp(MediaBackend &backend) { return backend.m_crossfadeRamp; }
+    static double crossfadeGain(const MediaBackend &backend) { return backend.m_crossfadeGain; }
+    static void setAnalyzedGain(MediaBackend &backend, double gain)
+    {
+        // Analysis and cache correctness have separate real-audio coverage.
+        // Supply a completed analysis here to test each track's gain envelope.
+        backend.m_normalizationRamp.stop();
+        backend.m_normalizationGain = gain;
+        backend.updateVolume();
+    }
+    static void poll(MediaBackend &backend) { backend.eventTimer_timeout(); }
 };
+
+static bool hasNativeState(GstElement *pipeline, GstState expected)
+{
+    if (!pipeline)
+        return false;
+    GstState state = GST_STATE_VOID_PENDING;
+    gst_element_get_state(pipeline, &state, nullptr, 0);
+    return state == expected;
+}
+
+static double elementGain(GstElement *element, const char *property = "volume")
+{
+    require(element, "The crossfade test requires both audio elements");
+    double value = 0.0;
+    g_object_get(element, property, &value, nullptr);
+    return value;
+}
+
+static void checkBreakMusicCrossfadePlayback(const QString &audio, const QString &nextAudio)
+{
+    MediaBackend backend(nullptr, "Break Music crossfade test", MediaBackend::BackgroundMusic);
+    backend.setAudioOutputDevice("Test Speakers");
+    backend.setUseFader(false);
+    backend.setAudioNormalizationEnabled(false);
+    backend.setBreakMusicCrossfadeSeconds(0.0); // Exercise explicit overlaps independently of the EOS trigger.
+    backend.setVolume(80);
+    backend.setMedia(audio);
+    backend.play();
+    waitFor([&] { return backend.state() == MediaBackend::PlayingState; }, 3000, "Crossfade source must play");
+    MediaBackendTestAccess::setAnalyzedGain(backend, 0.5);
+    auto *original = MediaBackendTestAccess::pipeline(backend, false);
+    require(original, "The crossfade source must have a native pipeline");
+    require(!backend.crossfadeTo(audio + ".missing", 1800) &&
+                MediaBackendTestAccess::pipeline(backend, false) == original &&
+                !MediaBackendTestAccess::outgoing(backend) &&
+                hasNativeState(original, GST_STATE_PLAYING),
+            "An inaccessible next track must leave the original track playing");
+    gst_object_ref(original);
+    const auto releaseOriginal = qScopeGuard([&] { gst_object_unref(original); });
+    require(backend.crossfadeTo(nextAudio, 1800), "A playing Break Music track must accept the next track");
+    require(MediaBackendTestAccess::outgoing(backend) == original &&
+                MediaBackendTestAccess::pipeline(backend, false) != original,
+            "Crossfade must retain the original pipeline while loading a separate incoming track");
+    auto &ramp = MediaBackendTestAccess::crossfadeRamp(backend);
+    const auto bothPlaying = [&] {
+        return hasNativeState(MediaBackendTestAccess::pipeline(backend, false), GST_STATE_PLAYING) &&
+               hasNativeState(MediaBackendTestAccess::outgoing(backend), GST_STATE_PLAYING);
+    };
+    waitFor([&] { return bothPlaying() && ramp.state() == QAbstractAnimation::Running; }, 3000,
+            "Both crossfade tracks must really play before their overlap ramp runs");
+    require(!backend.crossfadeTo(audio, 1800), "An active overlap must reject another overlapping track");
+    ramp.setCurrentTime(ramp.duration() / 2);
+    MediaBackendTestAccess::setAnalyzedGain(backend, 0.75);
+    const auto incomingGain = [&] { return elementGain(MediaBackendTestAccess::volume(backend, false)); };
+    const auto outgoingGain = [&] { return elementGain(MediaBackendTestAccess::volume(backend, true)); };
+    require(bothPlaying() && incomingGain() > 0.0 && outgoingGain() > 0.0,
+            "An intermediate crossfade must mix positive audio from both playing tracks");
+    const double overlap = MediaBackendTestAccess::crossfadeGain(backend);
+    require(overlap > 0.25 && overlap < 0.75 &&
+                std::abs(incomingGain() - 0.8 * 0.75 * overlap) < 0.005 &&
+                std::abs(outgoingGain() - 0.8 * 0.5 * (1.0 - overlap)) < 0.005,
+            "Incoming and outgoing tracks must retain their independent normalization gains");
+
+    backend.pause();
+    waitFor([&] {
+        return hasNativeState(MediaBackendTestAccess::pipeline(backend, false), GST_STATE_PAUSED) &&
+               hasNativeState(MediaBackendTestAccess::outgoing(backend), GST_STATE_PAUSED);
+    }, 3000, "Pause must pause both crossfade pipelines");
+    require(ramp.state() == QAbstractAnimation::Paused, "Pause must pause the overlap envelope");
+    const auto pausedTime = ramp.currentTime();
+    QTest::qWait(100);
+    require(ramp.currentTime() == pausedTime, "A paused crossfade must retain its progress");
+    const auto verifyGain = [&](double userVolume) {
+        const auto progress = MediaBackendTestAccess::crossfadeGain(backend);
+        require(std::abs(incomingGain() - userVolume * 0.75 * progress) < 0.005 &&
+                    std::abs(outgoingGain() - userVolume * 0.5 * (1.0 - progress)) < 0.005,
+                "Volume controls must apply to both overlap tracks without changing normalization");
+    };
+    backend.setVolume(40);
+    verifyGain(0.4);
+    auto *fader = backend.findChild<AudioFader *>();
+    require(fader, "Crossfade must retain the existing playback fader");
+    fader->setVolume(0.6);
+    verifyGain(0.4 * 0.6);
+    fader->immediateIn();
+    verifyGain(0.4);
+    backend.setMuted(true);
+    require(incomingGain() == 0.0 && outgoingGain() == 0.0, "Mute must silence both crossfade tracks");
+    backend.setMuted(false);
+    verifyGain(0.4);
+    backend.setEqBypass(false);
+    backend.setEqLevel(3, 7);
+    require(elementGain(MediaBackendTestAccess::equalizer(backend, false), "band3") == 7.0 &&
+                elementGain(MediaBackendTestAccess::equalizer(backend, true), "band3") == 7.0,
+            "EQ adjustments must update both tracks during their overlap");
+    backend.setEqBypass(true);
+    require(elementGain(MediaBackendTestAccess::equalizer(backend, false), "band3") == 0.0 &&
+                elementGain(MediaBackendTestAccess::equalizer(backend, true), "band3") == 0.0,
+            "EQ bypass must clear both overlap equalizers");
+    backend.setSuppressedForKaraoke(true, false);
+    require(incomingGain() == 0.0 && outgoingGain() == 0.0,
+            "Karaoke suppression must silence both tracks during an overlap");
+    backend.setSuppressedForKaraoke(false, false);
+    verifyGain(0.4);
+    backend.play();
+    waitFor([&] { return bothPlaying() && ramp.state() == QAbstractAnimation::Running; }, 3000,
+            "Resume must resume both pipelines and the same overlap envelope");
+    require(ramp.currentTime() >= pausedTime, "Resume must retain prior crossfade progress");
+    ramp.setCurrentTime(ramp.duration() * 3 / 4);
+    waitFor([&] { return !MediaBackendTestAccess::outgoing(backend); }, 2000,
+            "Finishing the overlap must release the outgoing pipeline");
+    require(hasNativeState(original, GST_STATE_NULL) &&
+                !MediaBackendTestAccess::volume(backend, true) &&
+                !MediaBackendTestAccess::equalizer(backend, true) &&
+                MediaBackendTestAccess::crossfadeGain(backend) == 1.0,
+            "Crossfade completion must stop outgoing audio and clear all outgoing element references");
+    require(backend.state() == MediaBackend::PlayingState && std::abs(incomingGain() - 0.4 * 0.75) < 0.005,
+            "The incoming track must continue at full normalized gain after the overlap");
+
+    backend.setBreakMusicCrossfadeSeconds(2.0);
+    require(backend.crossfadeTo(audio, 1800), "A new overlap must accept an immediate pause");
+    // Pause before the incoming pipeline's queued PLAYING message is drained.
+    backend.pause();
+    const auto startupGain = MediaBackendTestAccess::crossfadeGain(backend);
+    const auto startupTime = ramp.currentTime();
+    QTest::qWait(140);
+    require(hasNativeState(MediaBackendTestAccess::pipeline(backend, false), GST_STATE_PAUSED) &&
+                hasNativeState(MediaBackendTestAccess::outgoing(backend), GST_STATE_PAUSED) &&
+                ramp.state() != QAbstractAnimation::Running && ramp.currentTime() == startupTime &&
+                MediaBackendTestAccess::crossfadeGain(backend) == startupGain,
+            "Pausing during incoming startup must prevent stale PLAYING messages from advancing the overlap");
+    backend.play();
+    waitFor([&] { return bothPlaying() && ramp.state() == QAbstractAnimation::Running; }, 3000,
+            "A crossfade paused during startup must start its ramp on resume");
+    auto *beforeDisable = MediaBackendTestAccess::outgoing(backend);
+    gst_object_ref(beforeDisable);
+    const auto releaseBeforeDisable = qScopeGuard([&] { gst_object_unref(beforeDisable); });
+    backend.setBreakMusicCrossfadeSeconds(0.0);
+    require(!MediaBackendTestAccess::outgoing(backend) && hasNativeState(beforeDisable, GST_STATE_NULL) &&
+                ramp.state() == QAbstractAnimation::Stopped &&
+                MediaBackendTestAccess::crossfadeGain(backend) == 1.0,
+            "Changing crossfade to zero during an overlap must release outgoing audio immediately");
+
+    require(backend.crossfadeTo(nextAudio, 1800), "A new overlap must work after crossfade was disabled");
+    waitFor([&] { return bothPlaying() && ramp.state() == QAbstractAnimation::Running; }, 3000,
+            "An overlap must start before simulating outgoing end-of-stream");
+    auto *incomingAtEos = MediaBackendTestAccess::pipeline(backend, false);
+    auto *ending = MediaBackendTestAccess::outgoing(backend);
+    QSignalSpy eosStates(&backend, &MediaBackend::stateChanged);
+    require(gst_element_post_message(ending, gst_message_new_eos(GST_OBJECT(ending))),
+            "The outgoing EOS fixture must post to its own bus");
+    MediaBackendTestAccess::poll(backend);
+    require(!MediaBackendTestAccess::outgoing(backend) &&
+                MediaBackendTestAccess::pipeline(backend, false) == incomingAtEos &&
+                hasNativeState(incomingAtEos, GST_STATE_PLAYING) && backend.state() == MediaBackend::PlayingState,
+            "Outgoing end-of-stream must release only the old track and leave incoming audio playing");
+    for (const auto &event : eosStates)
+        require(event.first().value<MediaBackend::State>() != MediaBackend::EndOfMediaState,
+                "Outgoing end-of-stream must never announce end-of-media for the incoming track");
+
+    require(backend.crossfadeTo(audio, 1800), "Another crossfade must work after completion");
+    waitFor([&] { return bothPlaying() && ramp.state() == QAbstractAnimation::Running; }, 3000,
+            "The next overlap must start before testing seeking");
+    auto *beforeSeek = MediaBackendTestAccess::outgoing(backend);
+    gst_object_ref(beforeSeek);
+    const auto releaseBeforeSeek = qScopeGuard([&] { gst_object_unref(beforeSeek); });
+    backend.setPosition(5000);
+    require(!MediaBackendTestAccess::outgoing(backend) && hasNativeState(beforeSeek, GST_STATE_NULL) &&
+                ramp.state() == QAbstractAnimation::Stopped &&
+                MediaBackendTestAccess::crossfadeGain(backend) == 1.0,
+            "Seeking must cancel the overlap and stop its outgoing track");
+    waitFor([&] { return backend.position() >= 4900 && backend.state() == MediaBackend::PlayingState; }, 3000,
+            "Seeking must leave the current track playing at the requested position");
+    require(backend.crossfadeTo(nextAudio, 1800), "Crossfade must remain usable after seeking");
+    waitFor([&] { return bothPlaying() && ramp.state() == QAbstractAnimation::Running; }, 3000,
+            "An overlap must start before testing Stop");
+    backend.stop(true);
+    require(backend.isPlaybackStopped() && !MediaBackendTestAccess::outgoing(backend) &&
+                ramp.state() == QAbstractAnimation::Stopped,
+            "Stop must stop the current track and cancel all outgoing audio and animation");
+    require(!backend.crossfadeTo(audio, 1800), "Stopped playback must reject crossfade requests");
+}
+
+static void checkBreakMusicCrossfadeTrigger(const QString &audio, const QString &shortAudio)
+{
+    MediaBackend backend(nullptr, "Break Music crossfade trigger test", MediaBackend::BackgroundMusic);
+    backend.setAudioOutputDevice("Test Speakers");
+    backend.setUseFader(false);
+    backend.setAudioNormalizationEnabled(false);
+    QSignalSpy requests(&backend, &MediaBackend::crossfadeRequested);
+    const auto start = [&](const QString &filename, double seconds) {
+        backend.rawStop();
+        backend.setBreakMusicCrossfadeSeconds(seconds);
+        backend.setMedia(filename);
+        requests.clear();
+        backend.play();
+        waitFor([&] { return backend.state() == MediaBackend::PlayingState && backend.duration() > 0; }, 3000,
+                "The crossfade trigger fixture must start and have a duration");
+    };
+    const auto seekRemaining = [&](qint64 milliseconds) {
+        const auto target = backend.duration() - milliseconds;
+        backend.setPosition(target);
+        waitFor([&] { return backend.position() >= target - 5 && backend.position() < target + 300; }, 3000,
+                "The trigger test must reach its requested position");
+        MediaBackendTestAccess::poll(backend);
+    };
+    start(audio, 3.5);
+    seekRemaining(4500);
+    require(requests.isEmpty(), "A crossfade must not start before its configured interval");
+    seekRemaining(3200);
+    waitFor([&] { return requests.size() == 1; }, 1000, "A longer configured crossfade must trigger before two seconds");
+    require(requests.first().first().toLongLong() > 2500 && requests.first().first().toLongLong() <= 3500,
+            "Crossfade requests must carry the actual remaining configurable overlap");
+    QTest::qWait(120);
+    require(requests.size() == 1, "A track must request its next crossfade only once");
+
+    start(audio, 0.5);
+    seekRemaining(900);
+    require(requests.isEmpty(), "A sub-second setting must not retain the old two-second trigger");
+    seekRemaining(350);
+    waitFor([&] { return requests.size() == 1; }, 1000, "A shorter crossfade must trigger inside its configured interval");
+    require(requests.first().first().toLongLong() > 0 && requests.first().first().toLongLong() <= 500,
+            "A short crossfade request must use the remaining sub-second duration");
+
+    start(audio, 0.0);
+    seekRemaining(450);
+    QTest::qWait(120);
+    require(requests.isEmpty(), "Zero seconds must disable automatic crossfade requests");
+
+    start(shortAudio, 30.0);
+    require(requests.isEmpty(), "A large setting must leave the first half of a short track uncrossfaded");
+    seekRemaining(1500);
+    waitFor([&] { return requests.size() == 1; }, 1000, "A short track must crossfade during its final half");
+    require(requests.first().first().toLongLong() > 0 &&
+                requests.first().first().toLongLong() <= backend.duration() / 2,
+            "Short-track overlap must be bounded by half the track duration");
+
+    start(audio, 3.5);
+    backend.pause();
+    waitFor([&] { return backend.state() == MediaBackend::PausedState; }, 3000, "The trigger fixture must pause");
+    seekRemaining(2500);
+    require(requests.isEmpty(), "Paused tracks must not request a crossfade");
+    backend.play();
+    waitFor([&] { return requests.size() == 1; }, 1000, "Resuming inside the interval must allow the crossfade request");
+
+    start(audio, 3.5);
+    backend.setUseFader(true);
+    backend.stop(false);
+    seekRemaining(2500);
+    require(requests.isEmpty(), "A Stop fade already in progress must prevent automatic crossfades");
+    backend.rawStop();
+
+    backend.setUseFader(false);
+    start(audio, 0.5);
+    bool automaticAccepted = false;
+    const auto connection = QObject::connect(&backend, &MediaBackend::crossfadeRequested, &backend,
+        [&](qint64 overlapMs) { automaticAccepted = backend.crossfadeTo(audio, overlapMs); });
+    const auto disconnect = qScopeGuard([&] { QObject::disconnect(connection); });
+    auto *firstLoop = MediaBackendTestAccess::pipeline(backend, false);
+    backend.setPosition(backend.duration() - 400);
+    waitFor([&] { return automaticAccepted && requests.size() == 1; }, 2000,
+            "An automatic request must crossfade even when the single-track playlist repeats the same path");
+    require(MediaBackendTestAccess::outgoing(backend) == firstLoop &&
+                MediaBackendTestAccess::pipeline(backend, false) != firstLoop,
+            "A same-path automatic loop must create a new source while retaining its outgoing track");
+    waitFor([&] { return !MediaBackendTestAccess::outgoing(backend); }, 2000,
+            "A single-track automatic loop must complete its overlap");
+    QTest::qWait(120);
+    require(requests.size() == 1 && backend.position() < 2000 && backend.state() == MediaBackend::PlayingState,
+            "The repeated track must continue without another request until its own ending");
+    auto *secondLoop = MediaBackendTestAccess::pipeline(backend, false);
+    automaticAccepted = false;
+    backend.setPosition(backend.duration() - 400);
+    waitFor([&] { return automaticAccepted && requests.size() == 2; }, 2000,
+            "The repeated track must request its own next crossfade at its ending");
+    require(MediaBackendTestAccess::outgoing(backend) == secondLoop &&
+                MediaBackendTestAccess::pipeline(backend, false) != secondLoop,
+            "Each single-track playlist loop must advance the current pipeline exactly once");
+    backend.rawStop();
+}
 
 static void checkPlaybackErrorRecovery(const QString &audio, const QString &cdg, const QString &corrupt)
 {
@@ -893,6 +1228,7 @@ int main(int argc, char **argv)
                                  test_audio_provider_get_type());
     try {
         checkSettingsOwnershipAndPersistence();
+        checkBreakMusicCrossfadeSettings();
         checkVideoSettingsReuse();
         checkSharedRendering();
         Settings settings;
@@ -981,9 +1317,11 @@ int main(int argc, char **argv)
         const auto filename = temporary.filePath("stop-volume.wav");
         const auto loud = temporary.filePath("loud café #1.wav");
         const auto quiet = temporary.filePath("quiet.wav");
+        const auto shortCrossfade = temporary.filePath("short-crossfade.wav");
         makeTestWave(filename, 12000);
         makeTestWave(loud, 28000);
         makeTestWave(quiet, 500);
+        makeTestWave(shortCrossfade, 12000, 32000);
         const std::atomic_bool cancelled{false};
         const auto loudGain = okj::analyzeTrackGain(loud, cancelled);
         const auto quietGain = okj::analyzeTrackGain(quiet, cancelled);
@@ -1039,6 +1377,8 @@ int main(int argc, char **argv)
         checkStopAndVolume(filename, MediaBackend::Karaoke);
         checkStopAndVolume(filename, MediaBackend::BackgroundMusic);
         checkBreakMusicKaraokeHandoff(filename);
+        checkBreakMusicCrossfadePlayback(filename, quiet);
+        checkBreakMusicCrossfadeTrigger(filename, shortCrossfade);
 #ifdef Q_OS_MACOS
         checkKaraokeMixUsesPreVolumeAudio(filename, temporary.filePath("muted live playback.wav"));
 #endif

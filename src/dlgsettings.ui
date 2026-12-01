@@ -335,14 +335,40 @@
                  </widget>
                 </item>
                 <item>
-                 <widget class="QCheckBox" name="checkBoxSilenceDetectionBm">
-                  <property name="toolTip">
-                   <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;If enabled, the program will monitor for silent periods of greater than 2 seconds after the last draw instruction has been rendered, stopping the audio track immediately. (Avoids long silences before fading break music back in)&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-                  </property>
-                  <property name="text">
-                   <string>Silence detection</string>
-                  </property>
-                 </widget>
+                 <layout class="QFormLayout" name="formLayoutBreakMusicCrossfade">
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="labelBreakMusicCrossfade">
+                    <property name="text">
+                     <string>Crossfade duration</string>
+                    </property>
+                    <property name="buddy">
+                     <cstring>doubleSpinBoxBreakMusicCrossfade</cstring>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QDoubleSpinBox" name="doubleSpinBoxBreakMusicCrossfade">
+                    <property name="toolTip">
+                     <string>Overlap and fade between consecutive break music tracks. Set to 0 seconds to disable crossfading.</string>
+                    </property>
+                    <property name="suffix">
+                     <string> seconds</string>
+                    </property>
+                    <property name="decimals">
+                     <number>1</number>
+                    </property>
+                    <property name="maximum">
+                     <double>30.000000000000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.500000000000000</double>
+                    </property>
+                    <property name="value">
+                     <double>2.000000000000000</double>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
                 </item>
                 <item>
                  <widget class="QCheckBox" name="checkBoxDownmixBm">

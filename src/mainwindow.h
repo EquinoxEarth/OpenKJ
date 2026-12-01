@@ -264,7 +264,6 @@ private slots:
     void hasActiveVideoChanged();
     void rotationDataChanged();
     void silenceDetectedKar();
-    void silenceDetectedBm();
     void tableViewDBContextMenuRequested(const QPoint &pos);
     void tableViewRotationContextMenuRequested(const QPoint &pos);
     void tableViewQueueContextMenuRequested(const QPoint &pos);

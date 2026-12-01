@@ -82,7 +82,7 @@ signals:
     void audioUseFaderChanged(bool);
     void audioUseFaderChangedBm(bool);
     void audioSilenceDetectChanged(bool);
-    void audioSilenceDetectChangedBm(bool);
+    void breakMusicCrossfadeChanged(double seconds);
     void applicationFontChanged(const QFont &font);
 
     void alertTxtColorChanged(QColor color);
@@ -134,7 +134,7 @@ private slots:
     void on_checkBoxFader_toggled(bool checked);
     void on_checkBoxFaderBm_toggled(bool checked);
     void on_checkBoxSilenceDetection_toggled(bool checked);
-    void on_checkBoxSilenceDetectionBm_toggled(bool checked);
+    void on_doubleSpinBoxBreakMusicCrossfade_valueChanged(double seconds);
     void on_checkBoxDownmix_toggled(bool checked);
     void on_checkBoxDownmixBm_toggled(bool checked);
     void on_comboBoxDevice_currentIndexChanged(int index);

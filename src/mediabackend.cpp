@@ -9,7 +9,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMutexLocker>
+#include <QScopedValueRollback>
 #include <math.h>
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <QtConcurrent/QtConcurrentRun>
@@ -52,6 +54,11 @@ MediaBackend::MediaBackend(QObject *parent, QString objectName, MediaType type)
             rawStop();
         }
     });
+    connect(&m_crossfadeRamp, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        m_crossfadeGain = value.toDouble();
+        applyOutputGain(m_fader->volume());
+    });
+    connect(&m_crossfadeRamp, &QVariantAnimation::finished, this, [this] { finishCrossfade(); });
 
     connect(&m_cdgStateWatcher, &QFutureWatcher<CdgStateResult>::finished, this, [this] {
         m_cdgStateBusy = false;
@@ -181,7 +188,8 @@ void MediaBackend::setupPipeline() {
     }
 
     // Use one clock for the audio and CDG pipelines.
-    m_sharedClock = gst_system_clock_obtain();
+    if (!m_sharedClock)
+        m_sharedClock = gst_system_clock_obtain();
 
     gst_pipeline_use_clock(
         GST_PIPELINE(m_pipeline),
@@ -346,8 +354,8 @@ bool MediaBackend::setupCdgPipeline(const QString &cdgPath)
     gst_app_sink_set_callbacks(
         GST_APP_SINK(sink),
         &callbacks,
-        this,
-        nullptr
+        new VideoCallbackContext{this, std::make_shared<std::atomic_bool>(true)},
+        +[](gpointer data) { delete static_cast<VideoCallbackContext *>(data); }
     );
 
     gst_object_unref(source);
@@ -424,6 +432,7 @@ void MediaBackend::handleBusMessage(GstMessage *msg) {
     switch (GST_MESSAGE_TYPE(msg)) {
         case GST_MESSAGE_EOS:
             m_logger->info("{} End of stream", m_loggingPrefix);
+            finishCrossfade();
             m_state = EndOfMediaState;
             emit stateChanged(m_state);
             break;
@@ -448,10 +457,14 @@ void MediaBackend::handleBusMessage(GstMessage *msg) {
                     if (m_cdgStartPending)
                         break; // Preroll is internal, not a user pause.
                     m_state = PausedState;
+                    if (m_crossfadeRamp.state() == QAbstractAnimation::Running)
+                        m_crossfadeRamp.pause();
                 }
                 else if (new_state == GST_STATE_NULL) m_state = StoppedState;
                 else
                     break;
+                if (m_state == PlayingState)
+                    startCrossfadeRamp();
                 emit stateChanged(m_state);
             }
             break;
@@ -615,14 +628,15 @@ GstFlowReturn MediaBackend::onNewVideoSample(
     GstAppSink *sink,
     gpointer userData)
 {
-    auto *backend = static_cast<MediaBackend*>(userData);
+    const auto *context = static_cast<VideoCallbackContext *>(userData);
+    auto *backend = context->backend;
     const auto generation = backend->m_frameGeneration.load();
 
     GstSample *sample = gst_app_sink_pull_sample(sink);
     if (!sample)
         return GST_FLOW_EOS;
 
-    if (!(generation & 1)) {
+    if (!context->active->load() || !(generation & 1)) {
         gst_sample_unref(sample);
         return GST_FLOW_OK;
     }
@@ -666,7 +680,7 @@ GstFlowReturn MediaBackend::onNewVideoSample(
     gst_video_frame_unmap(&videoFrame);
     gst_sample_unref(sample);
 
-    if (!ownedImage.isNull())
+    if (context->active->load() && !ownedImage.isNull())
         backend->queueVideoFrame(std::move(ownedImage), generation);
 
     return GST_FLOW_OK;
@@ -727,6 +741,9 @@ GstPad *MediaBackend::recordingMusicPad() const
 void MediaBackend::setVideoOutputWidgets(
     const std::vector<QWidget*>& surfaces)
 {
+    if (m_playbinVideoActive)
+        m_playbinVideoActive->store(false);
+    m_playbinVideoActive = std::make_shared<std::atomic_bool>(true);
     m_videoSinks.clear();
 
     // Register every video display, including external monitors.
@@ -788,8 +805,8 @@ void MediaBackend::setVideoOutputWidgets(
     gst_app_sink_set_callbacks(
         GST_APP_SINK(appSink),
         &callbacks,
-        this,
-        nullptr
+        new VideoCallbackContext{this, m_playbinVideoActive},
+        +[](gpointer data) { delete static_cast<VideoCallbackContext *>(data); }
     );
 
     gst_object_unref(appSink);
@@ -896,6 +913,7 @@ QStringList MediaBackend::getPreviewOutputDevices(const QStringList &activeOutpu
 }
 
 void MediaBackend::eventTimer_timeout() {
+    pollOutgoingTrack();
     // Even zero-timeout queries can contend with an element's state-change lock.
     if (m_cdgStateBusy)
         return;
@@ -996,7 +1014,20 @@ if (m_cdgPipeline &&
 }
 
     if (m_state == PlayingState) {
-        emit positionChanged(position());
+        const auto pos = position();
+        emit positionChanged(pos);
+
+        if (m_type == BackgroundMusic && m_breakMusicCrossfadeMs > 0 &&
+            !m_crossfadeRequested && !m_outgoingPipeline && !m_stopAfterFade && dur > 0 && pos > 0) {
+            // Short tracks must retain a portion at full gain before the next overlap.
+            const auto overlap = std::min(m_breakMusicCrossfadeMs, dur / 2);
+            const auto remaining = dur - pos;
+            if (remaining > 0 && remaining <= overlap) {
+                m_crossfadeRequested = true;
+                emit crossfadeRequested(remaining);
+                return; // The receiver may have replaced the current track.
+            }
+        }
 
         // Karaoke videos have no CDG draw instructions, so let them finish at end of stream.
         const bool karaokeVideo = m_type == Karaoke && m_rateControlledVideo;
@@ -1029,8 +1060,15 @@ void MediaBackend::play(bool startSilent) {
     if (!(m_frameGeneration.load() & 1))
         ++m_frameGeneration;
     m_stopAfterFade = false;
+    m_crossfadePaused = false;
+    if (m_crossfadeStartupTimer.isValid())
+        m_crossfadeStartupTimer.start();
     // Set gain before starting the pipeline, including silent playlist advances.
-    if (startSilent || m_suppressedForKaraoke)
+    if (m_outgoingPipeline) {
+        if (startSilent || m_suppressedForKaraoke)
+            m_fader->immediateOut();
+        gst_element_set_state(m_outgoingPipeline, GST_STATE_PLAYING);
+    } else if (startSilent || m_suppressedForKaraoke)
         m_fader->immediateOut();
     else if (m_fade)
         m_fader->fadeIn(false);
@@ -1162,6 +1200,12 @@ void MediaBackend::requestCdgState(GstState target) {
 }
 
 void MediaBackend::pause() {
+    m_crossfadePaused = true;
+    if (m_outgoingPipeline) {
+        gst_element_set_state(m_outgoingPipeline, GST_STATE_PAUSED);
+        if (m_crossfadeRamp.state() == QAbstractAnimation::Running)
+            m_crossfadeRamp.pause();
+    }
     if (m_cdgStateBusy) {
         m_cdgStartPending = false;
         m_resumeAfterSeek = false;
@@ -1194,6 +1238,7 @@ void MediaBackend::setMedia(const QString &filename) {
         return;
     }
     m_silenceDetectedEmitted = false;
+    m_crossfadeRequested = false;
     rawStop();
     applyDownmix();
     m_normalizationPath.clear();
@@ -1338,6 +1383,8 @@ void MediaBackend::setMuted(const bool &muted) {
     // audio bin could not be attached (for example, a missing plugin).
     if (m_pipeline)
         g_object_set(G_OBJECT(m_pipeline), "mute", muted, nullptr);
+    if (m_outgoingPipeline)
+        g_object_set(m_outgoingPipeline, "mute", muted, nullptr);
     updateVolume();
     emit mutedChanged(muted);
 }
@@ -1352,6 +1399,7 @@ void MediaBackend::setPosition(const qint64 &position)
         return;
     if (!m_pipeline || position < 0)
         return;
+    finishCrossfade(true);
 
     // MP4 and other single-pipeline media keep their
     // existing direct seeking behavior.
@@ -1644,6 +1692,119 @@ void MediaBackend::setVolume(const int &volume) {
     updateVolume();
 }
 
+void MediaBackend::setBreakMusicCrossfadeSeconds(double seconds)
+{
+    m_breakMusicCrossfadeMs = qRound64((std::isfinite(seconds) ? std::clamp(seconds, 0.0, 30.0) : 2.0) * 1000);
+    if (m_breakMusicCrossfadeMs == 0)
+        finishCrossfade(true);
+}
+
+bool MediaBackend::crossfadeTo(const QString &filename, qint64 durationMs)
+{
+    const QFileInfo file(filename);
+    if (m_type != BackgroundMusic || m_state != PlayingState || m_stopAfterFade ||
+        m_outgoingPipeline || m_cdgPipeline || !m_pipeline || durationMs <= 0 ||
+        !file.isFile() || !file.isReadable())
+        return false;
+
+    // Keep the existing DSP and output alive. The new playbin gets the same
+    // filters and routing through the normal setup/media-loading path.
+    m_outgoingPipeline = std::exchange(m_pipeline, nullptr);
+    m_outgoingVolume = std::exchange(m_volumeElement, nullptr);
+    m_outgoingEq = std::exchange(m_eq, nullptr);
+    m_outgoingTempDir = m_tempDir;
+    m_outgoingNormalizationGain = m_normalizationGain;
+    m_crossfadeGain = 0.0;
+    if (m_playbinVideoActive)
+        m_playbinVideoActive->store(false);
+    m_pitch = m_scaleTempo = m_panorama = m_audioSink = m_audioBin = m_downmixFilter = nullptr;
+    m_activeOutputDevice.clear();
+    m_outputDeviceId.clear();
+    m_downmixEnabled = false;
+    setupPipeline();
+    std::vector<QWidget *> surfaces;
+    for (const auto &display : m_videoSinks) {
+        if (display)
+            surfaces.push_back(display);
+    }
+    setVideoOutputWidgets(surfaces);
+
+    // Loading a crossfade replaces only the foreground track. Preserve the
+    // karaoke duck/Stop envelope so neither track jumps in volume.
+    const QScopedValueRollback loading(m_loadingCrossfade, true);
+    setMedia(filename);
+    m_crossfadeGain = 0.0;
+    m_pendingCrossfadeMs = std::clamp<qint64>(durationMs, 1, 30000);
+    m_crossfadeStartupTimer.start();
+    if (m_pipeline)
+        g_object_set(m_pipeline, "mute", m_muted, nullptr);
+    applyOutputGain(m_fader->volume());
+    play();
+    return true;
+}
+
+void MediaBackend::startCrossfadeRamp()
+{
+    if (m_crossfadePaused)
+        return;
+    m_crossfadeStartupTimer.invalidate();
+    if (m_crossfadeRamp.state() == QAbstractAnimation::Paused) {
+        m_crossfadeRamp.resume();
+        return;
+    }
+    if (!m_outgoingPipeline || m_pendingCrossfadeMs <= 0)
+        return;
+    auto fadeMs = std::exchange(m_pendingCrossfadeMs, 0);
+    gint64 pos = 0, dur = 0;
+    if (gst_element_query_position(m_outgoingPipeline, GST_FORMAT_TIME, &pos) &&
+        gst_element_query_duration(m_outgoingPipeline, GST_FORMAT_TIME, &dur) && dur > pos)
+        fadeMs = std::min(fadeMs, static_cast<qint64>((dur - pos) / GST_MSECOND));
+    m_crossfadeRamp.setDuration(static_cast<int>(std::max<qint64>(1, fadeMs)));
+    m_crossfadeRamp.setStartValue(0.0);
+    m_crossfadeRamp.setEndValue(1.0);
+    m_crossfadeRamp.start();
+}
+
+void MediaBackend::finishCrossfade(bool preserveStartup)
+{
+    m_crossfadeRamp.stop();
+    m_pendingCrossfadeMs = 0;
+    if (!preserveStartup)
+        m_crossfadeStartupTimer.invalidate();
+    if (m_outgoingPipeline) {
+        gst_element_set_state(m_outgoingPipeline, GST_STATE_NULL);
+        gst_object_unref(m_outgoingPipeline);
+        m_outgoingPipeline = nullptr;
+    }
+    m_outgoingVolume = m_outgoingEq = nullptr;
+    m_outgoingTempDir.reset();
+    m_crossfadeGain = 1.0;
+    applyOutputGain(m_fader ? m_fader->volume() : 1.0);
+}
+
+void MediaBackend::pollOutgoingTrack()
+{
+    if (m_crossfadeStartupTimer.isValid() && !m_crossfadePaused && m_crossfadeStartupTimer.elapsed() > 5000) {
+        failPlayback(tr("The next Break Music track could not start"));
+        return;
+    }
+    if (!m_outgoingPipeline)
+        return;
+    auto *bus = gst_element_get_bus(m_outgoingPipeline);
+    bool ended = false;
+    for (int i = 0; bus && i < 100; ++i) {
+        auto *message = gst_bus_pop(bus);
+        if (!message)
+            break;
+        ended |= GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS || GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR;
+        gst_message_unref(message);
+    }
+    if (bus)
+        gst_object_unref(bus);
+    if (ended)
+        finishCrossfade(true);
+}
+
 void MediaBackend::stop(const bool &skipFade) {
     if (m_fade && !skipFade && m_state == PlayingState) {
         m_stopAfterFade = true;
@@ -1674,7 +1835,10 @@ void MediaBackend::rawStop() {
     // Invalidate queued frames before waiting for the streaming threads to stop.
     invalidateVideoFrames(true);
     m_stopAfterFade = false;
-    m_fader->immediateOut();
+    if (!m_loadingCrossfade) {
+        finishCrossfade();
+        m_fader->immediateOut();
+    }
     cancelAudioNormalization();
     m_normalizationRamp.stop();
     m_normalizationGain = 1.0;
@@ -1944,10 +2108,11 @@ void MediaBackend::rampAudioNormalization(double gain)
 
 void MediaBackend::applyOutputGain(double fadeMultiplier)
 {
-    if (!m_volumeElement)
-        return;
-    const int volume = m_muted ? 0 : static_cast<int>(m_volume * fadeMultiplier);
-    g_object_set(G_OBJECT(m_volumeElement), "volume", volume / 100.0 * m_normalizationGain, nullptr);
+    const double volume = m_muted ? 0.0 : m_volume / 100.0 * fadeMultiplier;
+    if (m_volumeElement)
+        g_object_set(m_volumeElement, "volume", volume * m_normalizationGain * m_crossfadeGain, nullptr);
+    if (m_outgoingVolume)
+        g_object_set(m_outgoingVolume, "volume", volume * m_outgoingNormalizationGain * (1.0 - m_crossfadeGain), nullptr);
 }
 
 void MediaBackend::updateVolume() {
@@ -1963,6 +2128,12 @@ void MediaBackend::updateVolume() {
 }
 
 void MediaBackend::updateAudioFilters() {
+    if (m_outgoingEq) {
+        for (int i = 0; i < 10; ++i) {
+            const auto name = QByteArray("band") + QByteArray::number(i);
+            g_object_set(m_outgoingEq, name.constData(), m_eqBypass ? 0.0 : double(m_eqLevels[i]), nullptr);
+        }
+    }
     if (m_panorama) {
         if (m_mplxMode == Multiplex_LeftChannel) {
             g_object_set(G_OBJECT(m_panorama), "panorama", -1.0, nullptr);

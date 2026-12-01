@@ -142,6 +142,11 @@ private:
     // Odd generations accept frames; even generations represent stopped playback.
     // Streaming callbacks capture this before pulling a sample.
     std::atomic<quint64> m_frameGeneration{0};
+    struct VideoCallbackContext {
+        MediaBackend *backend;
+        std::shared_ptr<std::atomic_bool> active;
+    };
+    std::shared_ptr<std::atomic_bool> m_playbinVideoActive;
     QMutex m_frameMutex;
     QImage m_pendingFrame;
     bool m_frameDeliveryQueued{false};
@@ -163,6 +168,25 @@ private:
     QTimer m_eventTimer;
     QTimer m_cdgTempoTimer;
     QPointer<AudioFader> m_fader{nullptr};
+
+    // A Break Music transition retains the old playbin until the new track
+    // has faded in. Its bus never drives the current track's public state.
+    GstElement *m_outgoingPipeline{nullptr};
+    GstElement *m_outgoingVolume{nullptr};
+    GstElement *m_outgoingEq{nullptr};
+    std::shared_ptr<QTemporaryDir> m_outgoingTempDir;
+    double m_outgoingNormalizationGain{1.0};
+    double m_crossfadeGain{1.0};
+    QVariantAnimation m_crossfadeRamp;
+    qint64 m_breakMusicCrossfadeMs{2000};
+    qint64 m_pendingCrossfadeMs{0};
+    bool m_crossfadeRequested{false};
+    bool m_loadingCrossfade{false};
+    bool m_crossfadePaused{false};
+    QElapsedTimer m_crossfadeStartupTimer;
+    void finishCrossfade(bool preserveStartup = false);
+    void pollOutgoingTrack();
+    void startCrossfadeRamp();
 
     int m_volume{100};
     bool m_normalizeAudio{false};
@@ -262,6 +286,8 @@ public slots:
     void setVideoOffset(int offsetMs) {}
     void play(bool startSilent = false);
     void setSuppressedForKaraoke(bool suppressed, bool crossfade);
+    void setBreakMusicCrossfadeSeconds(double seconds);
+    bool crossfadeTo(const QString &filename, qint64 durationMs);
     void pause();
     void setMedia(const QString &filename);
     void setMediaCdg(const QString &cdgFilename, const QString &audioFilename,
@@ -300,6 +326,7 @@ signals:
     void hasActiveVideoChanged(const bool hasVideo);
     void volumeChanged(const int vol);
     void silenceDetected();
+    void crossfadeRequested(qint64 durationMs);
     void pitchChanged(const int key);
     void audioError(const QString &msg);
 };

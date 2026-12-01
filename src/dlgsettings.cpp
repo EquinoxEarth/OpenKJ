@@ -186,7 +186,7 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     ui->checkBoxSilenceDetection->setChecked(m_settings.audioDetectSilence());
     ui->checkBoxFaderBm->setChecked(m_settings.audioUseFaderBm());
     ui->checkBoxDownmixBm->setChecked(m_settings.audioDownmixBm());
-    ui->checkBoxSilenceDetectionBm->setChecked(m_settings.audioDetectSilenceBm());
+    ui->doubleSpinBoxBreakMusicCrossfade->setValue(m_settings.breakMusicCrossfadeSeconds());
     ui->spinBoxInterval->setValue(m_settings.requestServerInterval());
     ui->spinBoxSystemId->setMaximum(songbookApi.entitledSystemCount());
     ui->spinBoxSystemId->setValue(m_settings.systemId());
@@ -841,11 +841,11 @@ void DlgSettings::on_checkBoxSilenceDetection_toggled(bool checked) {
     emit audioSilenceDetectChanged(checked);
 }
 
-void DlgSettings::on_checkBoxSilenceDetectionBm_toggled(bool checked) {
+void DlgSettings::on_doubleSpinBoxBreakMusicCrossfade_valueChanged(double seconds) {
     if (!m_pageSetupDone)
         return;
-    m_settings.setAudioDetectSilenceBm(checked);
-    emit audioSilenceDetectChangedBm(checked);
+    m_settings.setBreakMusicCrossfadeSeconds(seconds);
+    emit breakMusicCrossfadeChanged(seconds);
 }
 
 void DlgSettings::on_checkBoxDownmix_toggled(bool checked) {

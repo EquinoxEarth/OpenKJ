@@ -221,9 +221,9 @@ public:
     bool audioDownmixBm();
     void setAudioDownmixBm(bool downmix);
     bool audioDetectSilence();
-    bool audioDetectSilenceBm();
     void setAudioDetectSilence(bool enabled);
-    void setAudioDetectSilenceBm(bool enabled);
+    double breakMusicCrossfadeSeconds();
+    void setBreakMusicCrossfadeSeconds(double seconds);
     QString audioOutputDevice();
     QString audioOutputDeviceBm();
     bool audioOutputBmFollowsKaraoke();

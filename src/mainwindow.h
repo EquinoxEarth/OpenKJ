@@ -226,6 +226,8 @@ private:
     void resetBmLabels();
     void play(const QString &karaokeFilePath);
     void restoreBreakMusicVolume();
+    void startNextBmCrossfade(qint64 durationMs);
+    void updateBmCrossfadeButton();
     void refreshLibrarySong(int songId);
     void bmAddPlaylist(const QString& title);
     bool bmPlaylistExists(const QString& name);
@@ -296,6 +298,8 @@ private slots:
     void comboBoxBmPlaylistsIndexChanged(const int &index);
     void checkBoxBmBreakToggled(const bool &checked);
     void buttonBmStopClicked();
+    void buttonBmNextClicked();
+    void buttonBmCrossfadeClicked();
     void searchBreakMusic();
     void buttonBmPauseClicked(const bool &checked);
     void actionDisplayMetadataToggled(const bool &arg1);

@@ -116,6 +116,8 @@ void MainWindow::updateIcons() {
     ui->btnSfxStop->setIcon(QIcon(thm + "actions/22/media-playback-stop.svg"));
     ui->buttonBmPause->setIcon(QIcon(thm + "actions/22/media-playback-pause.svg"));
     ui->buttonBmStop->setIcon(QIcon(thm + "actions/22/media-playback-stop.svg"));
+    ui->buttonBmNext->setIcon(style()->standardIcon(QStyle::SP_MediaSkipForward));
+    ui->buttonBmCrossfade->setIcon(QIcon(thm + "actions/22/media-playback-crossfade.svg"));
     ui->btnPlTop->setIcon(QIcon(thm + "actions/22/go-top.svg"));
     ui->btnPlUp->setIcon(QIcon(thm + "actions/22/go-up.svg"));
     ui->btnPlBottom->setIcon(QIcon(thm + "actions/22/go-bottom.svg"));
@@ -670,6 +672,7 @@ void MainWindow::loadSettings() {
     m_mediaBackendKar.setUseSilenceDetection(m_settings.audioDetectSilence());
     m_mediaBackendBm.setUseFader(m_settings.audioUseFaderBm());
     m_mediaBackendBm.setBreakMusicCrossfadeSeconds(m_settings.breakMusicCrossfadeSeconds());
+    updateBmCrossfadeButton();
     m_settings.restoreWindowState(requestsDialog.get());
     m_settings.restoreWindowState(dbDialog.get());
     m_settings.restoreSplitterState(ui->splitter);
@@ -842,15 +845,7 @@ void MainWindow::setupConnections() {
     connect(&m_mediaBackendBm, &MediaBackend::crossfadeRequested, this, [this](qint64 durationMs) {
         if (m_shuttingDown || ui->checkBoxBmBreak->isChecked())
             return;
-        const auto next = m_tableModelPlaylistSongs.getNextPlSong();
-        if (!next)
-            return;
-        // Copy before loading: model signals may refresh the playlist.
-        const auto song = next->get();
-        if (m_mediaBackendBm.crossfadeTo(song.path, durationMs)) {
-            m_tableModelPlaylistSongs.setCurrentPosition(m_tableModelPlaylistSongs.getSongPositionById(song.id));
-            bmMediaStateChanged(MediaBackend::PlayingState);
-        }
+        startNextBmCrossfade(durationMs);
     });
     connect(&m_mediaBackendBm, &MediaBackend::hasActiveVideoChanged, [&](const bool &isActive) {
         m_bmHasActiveVideo = isActive;
@@ -1027,6 +1022,8 @@ void MainWindow::setupConnections() {
             &MainWindow::comboBoxBmPlaylistsIndexChanged);
     connect(ui->checkBoxBmBreak, &QCheckBox::toggled, this, &MainWindow::checkBoxBmBreakToggled);
     connect(ui->buttonBmStop, &QPushButton::clicked, this, &MainWindow::buttonBmStopClicked);
+    connect(ui->buttonBmNext, &QPushButton::clicked, this, &MainWindow::buttonBmNextClicked);
+    connect(ui->buttonBmCrossfade, &QPushButton::clicked, this, &MainWindow::buttonBmCrossfadeClicked);
     connect(ui->buttonBmPause, &QPushButton::clicked, this, &MainWindow::buttonBmPauseClicked);
     connect(ui->actionDisplay_Filenames, &QAction::toggled, this, &MainWindow::actionDisplayFilenamesToggled);
     connect(ui->actionDisplay_Metadata, &QAction::toggled, this, &MainWindow::actionDisplayMetadataToggled);
@@ -1884,8 +1881,10 @@ void MainWindow::actionSettingsTriggered() {
     connect(settingsDialog, &DlgSettings::audioSilenceDetectChanged, &m_mediaBackendKar,
             &MediaBackend::setUseSilenceDetection);
     connect(settingsDialog, &DlgSettings::audioUseFaderChangedBm, &m_mediaBackendBm, &MediaBackend::setUseFader);
-    connect(settingsDialog, &DlgSettings::breakMusicCrossfadeChanged, &m_mediaBackendBm,
-            &MediaBackend::setBreakMusicCrossfadeSeconds);
+    connect(settingsDialog, &DlgSettings::breakMusicCrossfadeChanged, this, [this](double seconds) {
+        m_mediaBackendBm.setBreakMusicCrossfadeSeconds(seconds);
+        updateBmCrossfadeButton();
+    });
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_itemDelegatePlSongs, &ItemDelegatePlaylistSongs::resizeIconsForFont);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_qDelegate, &ItemDelegateQueueSongs::resizeIconsForFont);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_rotDelegate, &ItemDelegateRotation::resizeIconsForFont);
@@ -2778,6 +2777,7 @@ void MainWindow::bmDbCleared() {
 }
 
 void MainWindow::bmMediaStateChanged(const MediaBackend::State &newState) {
+    updateBmCrossfadeButton();
     static MediaBackend::State lastState = MediaBackend::StoppedState;
     if (newState == lastState)
         return;
@@ -2897,6 +2897,43 @@ void MainWindow::tableViewBmDbDoubleClicked(const QModelIndex &index)
 
 void MainWindow::buttonBmStopClicked() {
     m_mediaBackendBm.stop(false);
+}
+
+void MainWindow::buttonBmNextClicked() {
+    const auto next = m_tableModelPlaylistSongs.getNextPlSong();
+    if (!next || m_shuttingDown)
+        return;
+    // Copy before loading: backend signals may refresh the playlist.
+    const auto song = next->get();
+    m_mediaBackendBm.setMedia(song.path);
+    m_tableModelPlaylistSongs.setCurrentPosition(m_tableModelPlaylistSongs.getSongPositionById(song.id));
+    ui->buttonBmPause->setChecked(false);
+    m_mediaBackendBm.play();
+}
+
+void MainWindow::buttonBmCrossfadeClicked() {
+    if (m_shuttingDown || m_mediaBackendBm.state() != MediaBackend::PlayingState)
+        return;
+    const auto durationMs = qRound64(m_settings.breakMusicCrossfadeSeconds() * 1000);
+    if (durationMs > 0)
+        startNextBmCrossfade(durationMs);
+}
+
+void MainWindow::updateBmCrossfadeButton() {
+    ui->buttonBmCrossfade->setEnabled(!m_shuttingDown && m_mediaBackendBm.state() == MediaBackend::PlayingState &&
+                                    qRound64(m_settings.breakMusicCrossfadeSeconds() * 1000) > 0);
+}
+
+void MainWindow::startNextBmCrossfade(qint64 durationMs) {
+    const auto next = m_tableModelPlaylistSongs.getNextPlSong();
+    if (!next)
+        return;
+    // Copy before loading: model signals may refresh the playlist.
+    const auto song = next->get();
+    if (m_mediaBackendBm.crossfadeTo(song.path, durationMs)) {
+        m_tableModelPlaylistSongs.setCurrentPosition(m_tableModelPlaylistSongs.getSongPositionById(song.id));
+        bmMediaStateChanged(MediaBackend::PlayingState);
+    }
 }
 
 void MainWindow::searchBreakMusic() {
@@ -3440,10 +3477,15 @@ void MainWindow::appFontChanged(const QFont &font) {
         mcbSize.setHeight(32);
     }
     ui->buttonBmStop->resize(mcbSize);
+    ui->buttonBmNext->resize(mcbSize);
+    ui->buttonBmCrossfade->resize(mcbSize);
     ui->buttonBmPause->resize(mcbSize);
     ui->buttonBmStop->setIconSize(mcbSize);
+    ui->buttonBmNext->setIconSize(mcbSize);
+    ui->buttonBmCrossfade->setIconSize(mcbSize);
     ui->buttonBmPause->setIconSize(mcbSize);
     ui->buttonBmStop->setIcon(style()->standardIcon(QStyle::SP_MediaStop));
+    ui->buttonBmNext->setIcon(style()->standardIcon(QStyle::SP_MediaSkipForward));
     ui->buttonBmPause->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
     autosizeViews();
 }

@@ -2762,6 +2762,56 @@ QPushButton:default {
                             </widget>
                            </item>
                            <item>
+                            <widget class="QPushButton" name="buttonBmNext">
+                             <property name="focusPolicy">
+                              <enum>Qt::NoFocus</enum>
+                             </property>
+                             <property name="toolTip">
+                              <string>Skip to the next song</string>
+                             </property>
+                             <property name="accessibleName">
+                              <string>Skip to next song</string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                             <property name="iconSize">
+                              <size>
+                               <width>26</width>
+                               <height>26</height>
+                              </size>
+                             </property>
+                             <property name="flat">
+                              <bool>false</bool>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="buttonBmCrossfade">
+                             <property name="enabled">
+                              <bool>false</bool>
+                             </property>
+                             <property name="focusPolicy">
+                              <enum>Qt::NoFocus</enum>
+                             </property>
+                             <property name="toolTip">
+                              <string>Crossfade to the next song now using the configured crossfade duration</string>
+                             </property>
+                             <property name="accessibleName">
+                              <string>Crossfade to next song</string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                             <property name="iconSize">
+                              <size>
+                               <width>26</width>
+                               <height>26</height>
+                              </size>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
                             <spacer name="horizontalSpacer_2">
                              <property name="orientation">
                               <enum>Qt::Horizontal</enum>

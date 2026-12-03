@@ -32,6 +32,11 @@
         <binary>openkj</binary>
     </provides>
     <releases>
+        <release version="3.4.0" date="2026-12-03" type="stable">
+            <description>
+                <p>Crossfade between Break Music tracks automatically or on demand, move queued songs between singers, and set an end time to see who has another turn. Karaoke lyrics stay visible while Break Music loads, and library audio normalization shows scan progress.</p>
+            </description>
+        </release>
         <release version="3.3.0" date="2026-11-28" type="stable">
             <description>
                 <p>Organize regular singers by venue and browse their histories without adding them to rotation. Downmix Karaoke and Break Music to mono on the next track. Improve startup recovery after a forced quit and protect Songbook requests, playlists, and singer history edits.</p>

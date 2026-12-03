@@ -2,9 +2,9 @@
 #define OKJVERSION_H
 
 #define OKJ_VERSION_MAJOR 3
-#define OKJ_VERSION_MINOR 3
+#define OKJ_VERSION_MINOR 4
 #define OKJ_VERSION_BUILD 0
-#define OKJ_VERSION_STRING "3.3.0"
+#define OKJ_VERSION_STRING "3.4.0"
 #define OKJ_VERSION_BRANCH "stable"
 
 #endif //OKJVERSION_H

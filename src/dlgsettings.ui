@@ -117,7 +117,7 @@
                 <item>
                  <widget class="QCheckBox" name="checkBoxSilenceDetection">
                   <property name="toolTip">
-                   <string>End CD+G songs shortly after the last graphics instruction when the song is near its end, so break music can fade in sooner. Karaoke videos play to the end.</string>
+                   <string>Bring back Break Music after two seconds of quiet audio following the last CD+G lyric graphics. Karaoke videos play to the end.</string>
                   </property>
                   <property name="text">
                    <string>Silence detection</string>

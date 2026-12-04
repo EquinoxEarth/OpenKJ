@@ -48,7 +48,7 @@ mkdir -p "$DEST" "$APP/Contents/Helpers" "$APP/Contents/Frameworks"
 plugins=(
   libgstcoreelements.dylib libgstplayback.dylib libgstaudioconvert.dylib
   libgstcdg.dylib libgstaudiofx.dylib libgstequalizer.dylib libgstreplaygain.dylib
-  libgstvolume.dylib libgstautodetect.dylib libgstapp.dylib
+  libgstvolume.dylib libgstlevel.dylib libgstautodetect.dylib libgstapp.dylib
   libgstisomp4.dylib libgstosxaudio.dylib libgsttypefindfunctions.dylib
   libgstaudioparsers.dylib libgstlibav.dylib libgstvideoparsersbad.dylib
   libgstvideoconvertscale.dylib libgstaudioresample.dylib libgstid3demux.dylib

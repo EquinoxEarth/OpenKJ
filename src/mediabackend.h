@@ -127,6 +127,7 @@ private:
     GstElement *m_pitch{nullptr};
     GstElement *m_scaleTempo{nullptr};
     GstElement *m_eq{nullptr};
+    GstElement *m_karaokeLevel{nullptr};
     GstElement *m_panorama{nullptr};
     GstElement *m_audioSink{nullptr};
     GstElement *m_volumeElement{nullptr};
@@ -218,8 +219,16 @@ private:
 
     bool m_silenceDetect{false};
     bool m_silenceDetectedEmitted{false};
-    qint64 m_cdgLastDrawPosMs{0};
+    bool m_cdgGraphicsFinished{false};
+    qint64 m_cdgLastDrawPosMs{-1};
+    GstClockTime m_cdgLastDrawPassedAt{GST_CLOCK_TIME_NONE};
+    GstClockTime m_quietAudioStart{GST_CLOCK_TIME_NONE};
+    GstClockTime m_quietAudioEnd{GST_CLOCK_TIME_NONE};
     qint64 m_lastDuration{-1};
+
+    void resetSilenceDetection();
+    void readKaraokeLevel(const GstStructure *level);
+    void checkKaraokeSilence();
 
     void setupPipeline();
     void applyDownmix();
@@ -304,7 +313,7 @@ public slots:
     void fadeOut(const bool &waitForFade = true);
     void fadeIn(const bool &waitForFade = true);
     void setUseFader(const bool &fade) { m_fade = fade; }
-    void setUseSilenceDetection(const bool &enabled) { m_silenceDetect = enabled; }
+    void setUseSilenceDetection(const bool &enabled);
     void setTempo(const int &percent);
     void setMplxMode(const int &mode);
     void setEqBypass(const bool &m_bypass);

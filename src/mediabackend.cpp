@@ -234,6 +234,34 @@ void MediaBackend::setupPipeline() {
         gst_bin_add_many(GST_BIN(m_audioBin), m_pitch, m_scaleTempo, m_eq, m_panorama,
                          m_volumeElement, outputConvert, outputResample, m_audioSink, nullptr);
 
+        if (m_type == Karaoke) {
+            m_karaokeLevel = gst_element_factory_make("level", nullptr);
+            if (m_karaokeLevel) {
+                g_object_set(m_karaokeLevel, "post-messages", FALSE, nullptr);
+                gst_bin_add(GST_BIN(m_audioBin), m_karaokeLevel);
+
+                // SoundTouch creates new buffers without forwarding DISCONT.
+                // Give the meter a fresh timestamp at the start of each segment.
+                auto *pad = gst_element_get_static_pad(m_karaokeLevel, "sink");
+                gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_BUFFER),
+                    +[](GstPad *, GstPadProbeInfo *info, gpointer data) {
+                        auto &newSegment = *static_cast<bool *>(data);
+                        if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+                            if (GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_SEGMENT)
+                                newSegment = true;
+                        } else if (std::exchange(newSegment, false)) {
+                            auto *buffer = gst_buffer_make_writable(gst_pad_probe_info_get_buffer(info));
+                            GST_BUFFER_FLAG_SET(buffer, GST_BUFFER_FLAG_DISCONT);
+                            GST_PAD_PROBE_INFO_DATA(info) = buffer;
+                        }
+                        return GST_PAD_PROBE_OK;
+                    }, new bool(false), +[](gpointer data) { delete static_cast<bool *>(data); });
+                gst_object_unref(pad);
+            } else {
+                m_logger->warn("{} Audio level meter unavailable for CD+G silence detection", m_loggingPrefix);
+            }
+        }
+
         auto *outputStage = outputConvert;
         if (m_type == Karaoke || m_type == BackgroundMusic) {
             // Downmix after the recording tap. The output converter can send
@@ -253,8 +281,10 @@ void MediaBackend::setupPipeline() {
                 return;
             }
         }
-        if (!gst_element_link_many(m_pitch, m_scaleTempo, m_eq, m_panorama,
-                                   m_volumeElement, outputStage, nullptr) ||
+        const bool meterLinked = m_karaokeLevel ? gst_element_link_many(m_scaleTempo, m_karaokeLevel, m_eq, nullptr)
+                                               : gst_element_link(m_scaleTempo, m_eq);
+        if (!gst_element_link(m_pitch, m_scaleTempo) || !meterLinked ||
+            !gst_element_link_many(m_eq, m_panorama, m_volumeElement, outputStage, nullptr) ||
             !gst_element_link_many(outputConvert, outputResample, m_audioSink, nullptr)) {
             m_logger->error("{} Failed to link audio output elements", m_loggingPrefix);
             return;
@@ -430,6 +460,11 @@ void MediaBackend::destroyCdgPipeline()
 
 void MediaBackend::handleBusMessage(GstMessage *msg) {
     switch (GST_MESSAGE_TYPE(msg)) {
+        case GST_MESSAGE_ELEMENT:
+            if (m_karaokeLevel && GST_MESSAGE_SRC(msg) == GST_OBJECT(m_karaokeLevel) &&
+                m_silenceDetect && m_cdgLastDrawPosMs >= 0 && m_seekPhase == SeekPhase::Idle)
+                readKaraokeLevel(gst_message_get_structure(msg));
+            break;
         case GST_MESSAGE_EOS:
             m_logger->info("{} End of stream", m_loggingPrefix);
             finishCrossfade();
@@ -491,6 +526,77 @@ void MediaBackend::handleBusMessage(GstMessage *msg) {
 
 bool MediaBackend::isSilent() {
     return false;
+}
+
+void MediaBackend::setUseSilenceDetection(const bool &enabled)
+{
+    m_silenceDetect = enabled;
+    resetSilenceDetection();
+    if (m_karaokeLevel)
+        g_object_set(m_karaokeLevel, "post-messages", gboolean(enabled && m_cdgLastDrawPosMs >= 0), nullptr);
+}
+
+void MediaBackend::resetSilenceDetection()
+{
+    m_cdgLastDrawPassedAt = GST_CLOCK_TIME_NONE;
+    m_quietAudioStart = GST_CLOCK_TIME_NONE;
+    m_quietAudioEnd = GST_CLOCK_TIME_NONE;
+}
+
+void MediaBackend::readKaraokeLevel(const GstStructure *level)
+{
+    guint64 start, length;
+    if (!gst_structure_get_uint64(level, "running-time", &start) || !GST_CLOCK_TIME_IS_VALID(start) ||
+        !gst_structure_get_uint64(level, "duration", &length) || !GST_CLOCK_TIME_IS_VALID(length) || length == 0)
+        return;
+
+    const auto *peaks = gst_structure_get_value(level, "peak");
+    const auto *channels = peaks ? static_cast<const GValueArray *>(g_value_get_boxed(peaks)) : nullptr;
+    constexpr double silencePeakDb = -50.0;
+    const bool quiet = channels && channels->n_values > 0 &&
+        std::all_of(channels->values, channels->values + channels->n_values, [](const GValue &peak) {
+            return g_value_get_double(&peak) <= silencePeakDb;
+        });
+    if (!quiet) {
+        m_quietAudioStart = m_quietAudioEnd = GST_CLOCK_TIME_NONE;
+        return;
+    }
+
+    // A time discontinuity must not join quiet intervals across a seek or gap.
+    if (!GST_CLOCK_TIME_IS_VALID(m_quietAudioEnd) ||
+        std::max(start, m_quietAudioEnd) - std::min(start, m_quietAudioEnd) > GST_MSECOND)
+        m_quietAudioStart = start;
+    m_quietAudioEnd = start + length;
+}
+
+void MediaBackend::checkKaraokeSilence()
+{
+    if (!m_silenceDetect || m_silenceDetectedEmitted || !m_cdgPipeline || m_cdgLastDrawPosMs < 0 ||
+        m_seekPhase != SeekPhase::Idle || m_cdgStartPending || !GST_CLOCK_TIME_IS_VALID(m_quietAudioStart))
+        return;
+
+    const auto runningTime = gst_element_get_current_running_time(m_pipeline);
+    if (!GST_CLOCK_TIME_IS_VALID(runningTime))
+        return;
+
+    if (!GST_CLOCK_TIME_IS_VALID(m_cdgLastDrawPassedAt)) {
+        // CDG position is in source time. The audio meter is after SoundTouch and
+        // reports running time, which also works when karaoke tempo is adjusted.
+        gint64 graphicsPosition = -1;
+        if (!m_cdgGraphicsFinished &&
+            (!gst_element_query_position(m_cdgPipeline, GST_FORMAT_TIME, &graphicsPosition) ||
+             graphicsPosition < m_cdgLastDrawPosMs * qint64(GST_MSECOND)))
+            return;
+        m_cdgLastDrawPassedAt = runningTime;
+    }
+
+    const auto quietStart = std::max(m_quietAudioStart, m_cdgLastDrawPassedAt);
+    // A meter message can arrive before the output has played those samples.
+    const auto quietEnd = std::min(m_quietAudioEnd, runningTime);
+    if (quietEnd >= quietStart && quietEnd - quietStart >= 2 * GST_SECOND) {
+        m_silenceDetectedEmitted = true;
+        emit silenceDetected();
+    }
 }
 
 void MediaBackend::setAudioOutputDevice(const AudioOutputDevice &device) {
@@ -934,7 +1040,9 @@ void MediaBackend::eventTimer_timeout() {
             if (!message)
                 break;
             const auto revision = m_cdgStateRevision->load();
-            if (!graphicsOnly || GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR)
+            if (graphicsOnly && GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS && m_seekPhase == SeekPhase::Idle)
+                m_cdgGraphicsFinished = true;
+            else if (!graphicsOnly || GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR)
                 handleBusMessage(message);
             gst_message_unref(message);
             keepGoing = !m_cdgStateBusy && revision == m_cdgStateRevision->load();
@@ -1029,25 +1137,7 @@ if (m_cdgPipeline &&
             }
         }
 
-        // Karaoke videos have no CDG draw instructions, so let them finish at end of stream.
-        const bool karaokeVideo = m_type == Karaoke && m_rateControlledVideo;
-        if (m_silenceDetect && !m_silenceDetectedEmitted && !karaokeVideo) {
-            qint64 pos = position();
-            if (dur > 10000 && pos > 10000) {
-                qint64 remaining = dur - pos;
-                if (m_cdgLastDrawPosMs > 0) {
-                    if (pos >= m_cdgLastDrawPosMs + 2000 && remaining <= 6000) {
-                        m_silenceDetectedEmitted = true;
-                        emit silenceDetected();
-                    }
-                } else {
-                    if (remaining <= 4000) {
-                        m_silenceDetectedEmitted = true;
-                        emit silenceDetected();
-                    }
-                }
-            }
-        }
+        checkKaraokeSilence();
     }
 }
 
@@ -1237,10 +1327,11 @@ void MediaBackend::setMedia(const QString &filename) {
         deferControl([this, filename] { setMedia(filename); });
         return;
     }
-    m_silenceDetectedEmitted = false;
     m_crossfadeRequested = false;
     rawStop();
     applyDownmix();
+    m_cdgLastDrawPosMs = -1;
+    setUseSilenceDetection(m_silenceDetect);
     m_normalizationPath.clear();
     m_normalizationKey = (m_type == Karaoke || m_type == BackgroundMusic)
         ? okj::TrackGainKey::fromFile(filename) : okj::TrackGainKey{};
@@ -1317,11 +1408,10 @@ void MediaBackend::setMedia(const QString &filename) {
     g_object_set(G_OBJECT(m_pipeline), "uri", uri.constData(), nullptr);
     
     if (!m_cdgFilename.isEmpty()) {
-        setupCdgPipeline(m_cdgFilename);
-        m_cdgLastDrawPosMs =
-            cdgLastDrawPositionMs(m_cdgFilename);
-    } else {
-        m_cdgLastDrawPosMs = 0;
+        if (setupCdgPipeline(m_cdgFilename) && m_type == Karaoke) {
+            m_cdgLastDrawPosMs = cdgLastDrawPositionMs(m_cdgFilename);
+            setUseSilenceDetection(m_silenceDetect);
+        }
     }
 
     m_hasVideo = false;
@@ -1341,9 +1431,10 @@ void MediaBackend::setMediaCdg(const QString &cdgFilename, const QString &audioF
         });
         return;
     }
-    m_silenceDetectedEmitted = false;
     rawStop();
     applyDownmix();
+    m_cdgLastDrawPosMs = -1;
+    setUseSilenceDetection(m_silenceDetect);
     m_normalizationPath.clear();
     m_normalizationKey = {};
     if (m_type == Karaoke || m_type == BackgroundMusic)
@@ -1369,10 +1460,14 @@ void MediaBackend::setMediaCdg(const QString &cdgFilename, const QString &audioF
         return;
     }
 
+    if (m_type == Karaoke && m_cdgPipeline) {
+        m_cdgLastDrawPosMs = lastDrawMs.value_or(-1);
+        if (!lastDrawMs)
+            m_cdgLastDrawPosMs = cdgLastDrawPositionMs(m_cdgFilename);
+        setUseSilenceDetection(m_silenceDetect);
+    }
     m_hasVideo = false;
     emit hasActiveVideoChanged(false);
-    // Previews do not use end-of-song silence detection.
-    m_cdgLastDrawPosMs = preview ? 0 : (lastDrawMs ? *lastDrawMs : cdgLastDrawPositionMs(m_cdgFilename));
     updateVolume();
     updateAudioFilters();
 }
@@ -1424,6 +1519,8 @@ void MediaBackend::setPosition(const qint64 &position)
     }
 
     // MP3+G: coordinate both pipelines.
+    resetSilenceDetection();
+    m_cdgGraphicsFinished = false;
     // Preserve the intended playback state, even if another
     // seek arrives while a coordinated seek is underway.
     if (m_seekPhase == SeekPhase::Idle) {
@@ -1832,6 +1929,9 @@ void MediaBackend::rawStop() {
     m_stateChangeDuration = 0;
     m_cdgStartPending = false;
     m_cdgRunningTime = 0;
+    m_cdgGraphicsFinished = false;
+    m_silenceDetectedEmitted = false;
+    resetSilenceDetection();
     // Invalidate queued frames before waiting for the streaming threads to stop.
     invalidateVideoFrames(true);
     m_stopAfterFade = false;

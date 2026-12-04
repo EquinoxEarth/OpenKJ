@@ -146,7 +146,7 @@ qint64 cdgLastDrawPositionMs(const QString &path, const std::atomic_bool *cancel
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
-        return 0;
+        return -1;
 
     constexpr qint64 packetSize = 24;
     constexpr qint64 chunkPackets = 4096;
@@ -154,19 +154,20 @@ qint64 cdgLastDrawPositionMs(const QString &path, const std::atomic_bool *cancel
     while (end > 0 && (!cancelled || !cancelled->load())) {
         const qint64 start = qMax(qint64(0), end - chunkPackets);
         if (!file.seek(start * packetSize))
-            return 0;
+            return -1;
         const auto bytes = file.read((end - start) * packetSize);
         if (bytes.size() != (end - start) * packetSize)
-            return 0;
+            return -1;
         for (qint64 packet = end - start; packet > 0;) {
             const auto offset = --packet * packetSize;
             const int instruction = bytes[offset + 1] & 0x3f;
+            // Canvas presets erase tiles and are often written at the very end.
+            // Only tile and scroll commands mark the last lyric graphics.
             if ((bytes[offset] & 0x3f) == 9 &&
-                (instruction == 6 || instruction == 38 || instruction == 20 ||
-                 instruction == 24 || instruction == 1))
+                (instruction == 6 || instruction == 38 || instruction == 20 || instruction == 24))
                 return ((start + packet) * 10) / 3;
         }
         end = start;
     }
-    return 0;
+    return -1;
 }

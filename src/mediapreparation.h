@@ -21,6 +21,7 @@ PreparedKaraokeMedia prepareKaraokeZip(const QString &filename,
                                      const std::shared_ptr<std::atomic_bool> &cancelled);
 PreparedKaraokeMedia prepareKaraokePair(const QString &filename,
                                         const std::shared_ptr<std::atomic_bool> &cancelled, bool stageFiles = true);
+// Returns -1 if there is no known tile or scroll command.
 qint64 cdgLastDrawPositionMs(const QString &path, const std::atomic_bool *cancelled = nullptr);
 PreparedKaraokeMedia prepareKaraokeVideo(const QString &filename,
                                        const std::shared_ptr<std::atomic_bool> &cancelled);

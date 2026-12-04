@@ -3512,6 +3512,9 @@ void MainWindow::appFontChanged(const QFont &font) {
     ui->labelSinger->setFont(smallerFont);
 
     setFont(font);
+    const int searchHeight = std::max(ui->lineEdit->sizeHint().height(), ui->comboBoxSearchType->sizeHint().height());
+    ui->pushButton->setFixedSize(searchHeight, searchHeight);
+
     QFontMetrics fm(m_settings.applicationFont());
     int cvwWidth = std::max(300, fm.horizontalAdvance("Total: 00:00  Current:00:00  Remain: 00:00"));
     m_logger->info("{} Resizing videoPreview to width: {}", m_loggingPrefix, cvwWidth);

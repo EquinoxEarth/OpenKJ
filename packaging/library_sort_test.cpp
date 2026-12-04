@@ -88,7 +88,7 @@ private slots:
         QVERIFY(database.open());
         exec("CREATE TABLE dbsongs (songid INTEGER PRIMARY KEY, artist TEXT, title TEXT, discid TEXT, "
              "duration INT DEFAULT 0, filename TEXT, path TEXT UNIQUE, searchstring TEXT, "
-             "plays INT DEFAULT 0, lastplay TEXT)");
+             "plays INT DEFAULT 0, lastplay TEXT, healthExcluded INT NOT NULL DEFAULT 0)");
         previousThreads = QThreadPool::globalInstance()->maxThreadCount();
         QThreadPool::globalInstance()->setMaxThreadCount(1);
     }
@@ -96,13 +96,14 @@ private slots:
     void init()
     {
         exec("DELETE FROM dbsongs");
-        exec("INSERT INTO dbsongs VALUES "
+        exec("INSERT INTO dbsongs (songid,artist,title,discid,duration,filename,path,searchstring,plays,lastplay) VALUES "
              "(1,'Zebra','Alpha','D3',0,'c.ZIP','/songs/1','zebra alpha d3',3,'2024-01-01T00:00:00'),"
              "(2,'alpha','Zebra','d2',4000,'B.mp4','/songs/2','alpha zebra d2',1,'2022-01-01T00:00:00'),"
              "(3,'Alpha','Beta','d1',2000,'a.zip','/songs/3','alpha beta d1',4,'2023-01-01T00:00:00'),"
              "(4,'Alpha','Beta','d0',3000,'x.zip','/songs/4','alpha beta d0',2,'2025-01-01T00:00:00'),"
              "(5,'Åke','Écho','d4',1000,'É.zip','/songs/5','åke écho d4',0,'2021-01-01T00:00:00'),"
-             "(6,'Hidden','Hidden','!!BAD!!',0,'hidden.zip','/songs/6','hidden',0,NULL)");
+             "(6,'Hidden','Hidden','D6',0,'hidden.zip','/songs/6','hidden',0,NULL)");
+        exec("UPDATE dbsongs SET healthExcluded=1 WHERE songid=6");
     }
 
     void allColumnsAndFiltering()
@@ -137,6 +138,50 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(reset.count(), 1, 10000);
         QCOMPARE(ids(model), QList<int>({1,4,3,2}));
         QVERIFY(!wrongThread);
+    }
+
+    void companyPriorityFollowsSongIdSort()
+    {
+        QCOMPARE(okj::karaokeCompanyPrefix(u"  aBc42-03  "), QStringLiteral("ABC"));
+        QVERIFY(okj::karaokeCompanyPrefix(u"14BBC").isEmpty());
+        QVERIFY(okj::karaokeCompanyPrefix(u"!!BAD!!").isEmpty());
+        const auto unicodeId = QStringLiteral("\u0130D42");
+        QCOMPARE(okj::karaokeCompanyPrefix(unicodeId), okj::karaokeCompanyPrefix(unicodeId.toLower()));
+
+        exec("UPDATE dbsongs SET discid = CASE songid WHEN 1 THEN 'ZZ02' WHEN 2 THEN 'AA01' "
+             "WHEN 3 THEN 'zz01' WHEN 4 THEN 'XY01' WHEN 5 THEN '' END WHERE songid <= 5");
+        TableModelKaraokeSongs model;
+        QSignalSpy loaded(&model, &TableModelKaraokeSongs::libraryLoadFinished);
+        model.sort(TableModelKaraokeSongs::COL_SONGID, Qt::AscendingOrder);
+        model.loadData();
+        QTRY_COMPARE(loaded.count(), 1);
+        QCOMPARE(ids(model), QList<int>({5, 2, 4, 3, 1}));
+
+        const okj::CompanyPriority preferred{{" ZZ ", "xy"}, {"AA"}};
+        model.setCompanyPriority(true, preferred);
+        QTRY_COMPARE(ids(model), QList<int>({3, 1, 4, 2, 5}));
+
+        model.sort(TableModelKaraokeSongs::COL_SONGID, Qt::DescendingOrder);
+        QTRY_COMPARE(ids(model), QList<int>({1, 3, 4, 2, 5}));
+
+        QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+        {
+            WorkerGate gate;
+            model.setCompanyPriority(true, {{"AA"}, {"ZZ", "XY"}});
+            QTest::qWait(150);
+            model.setCompanyPriority(true, {{"XY", "ZZ"}, {"AA"}});
+        }
+        QTRY_COMPARE(reset.count(), 1);
+        QCOMPARE(ids(model), QList<int>({4, 1, 3, 2, 5}));
+
+        model.setCompanyPriority(true, {{"AA"}, {"XY", "ZZ"}});
+        QTRY_COMPARE(ids(model), QList<int>({2, 4, 1, 3, 5}));
+
+        model.sort(TableModelKaraokeSongs::COL_ARTIST, Qt::AscendingOrder);
+        QTRY_COMPARE(ids(model), QList<int>({4, 3, 2, 1, 5}));
+        model.setCompanyPriority(false, preferred);
+        model.sort(TableModelKaraokeSongs::COL_SONGID, Qt::AscendingOrder);
+        QTRY_COMPARE(ids(model), QList<int>({5, 2, 4, 3, 1}));
     }
 
     void historySearchUsesCorrectSongAfterFilteringAndSorting()
@@ -187,7 +232,7 @@ private slots:
     void normalizedSearchText()
     {
         exec("DELETE FROM dbsongs");
-        exec("INSERT INTO dbsongs VALUES "
+        exec("INSERT INTO dbsongs (songid,artist,title,discid,duration,filename,path,searchstring,plays,lastplay) VALUES "
              "(10,'Guns N'' Roses','Don''t Cry','A',100,'a.zip','/10','guns n'' roses don''t cry',0,NULL),"
              "(11,'O''Connor','Rock & Roll','B',100,'b.zip','/11','o''connor rock & roll',0,NULL),"
              "(12,'Björk','It’s Oh So Quiet','C',100,'c.zip','/12','björk it’s oh so quiet',0,NULL),"
@@ -285,7 +330,8 @@ private slots:
 
         // An inserted record must be placed by its sort keys, not storage order.
         reset.clear();
-        exec("INSERT INTO dbsongs VALUES (7,'Alpha','Aardvark','d0',500,'new.zip','/songs/7','alpha aardvark',0,NULL)");
+        exec("INSERT INTO dbsongs (songid,artist,title,discid,duration,filename,path,searchstring,plays,lastplay) "
+             "VALUES (7,'Alpha','Aardvark','d0',500,'new.zip','/songs/7','alpha aardvark',0,NULL)");
         QVERIFY(model.refreshSong(7));
         QTRY_COMPARE_WITH_TIMEOUT(reset.count(), 1, 10000);
         QCOMPARE(ids(model), QList<int>({7,1,4,3,2}));
@@ -325,10 +371,18 @@ private slots:
             WorkerGate gate;
             model.sort(TableModelKaraokeSongs::COL_FILENAME, Qt::AscendingOrder);
             QTest::qWait(150);
-            model.markSongBad("/songs/2");
+            exec("UPDATE dbsongs SET healthExcluded=1 WHERE songid=2");
+            QVERIFY(model.refreshSong(2));
         }
         QTRY_COMPARE_WITH_TIMEOUT(reset.count(), 1, 10000);
         QCOMPARE(ids(model), QList<int>({3,1,4,5}));
+        QCOMPARE(model.getSong(2).songid, QString("d2"));
+
+        reset.clear();
+        exec("UPDATE dbsongs SET healthExcluded=0 WHERE songid=2");
+        QVERIFY(model.refreshSong(2));
+        QTRY_COMPARE_WITH_TIMEOUT(reset.count(), 1, 10000);
+        QCOMPARE(ids(model), QList<int>({3,2,1,4,5}));
     }
 
     void durationChangeSupersedesQueuedNumericSort()
@@ -390,7 +444,8 @@ private slots:
         exec("DELETE FROM dbsongs");
         const int count = qEnvironmentVariableIntValue("OPENKJ_SORT_TEST_SONGS") == 600000 ? 600000 : 100000;
         exec(QString("WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<@COUNT@) "
-             "INSERT INTO dbsongs SELECT id, printf('Artist %06d',(id*7919)%@COUNT@), "
+             "INSERT INTO dbsongs(songid,artist,title,discid,duration,filename,path,searchstring,plays,lastplay) "
+             "SELECT id, printf('Artist %06d',(id*7919)%@COUNT@), "
              "printf('Title %06d',(id*3571)%@COUNT@), printf('Disc %06d',id), id*10, "
              "printf('File %06d.zip',@COUNT@+1-id), printf('/songs/%d',id), 'artist''s title''s', id%100, "
              "'2024-01-01T00:00:00Z' FROM n").replace("@COUNT@", QString::number(count)));

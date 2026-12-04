@@ -88,6 +88,9 @@ public:
     int remainBtmOffset();
     qint64 hash(const QString & str);
     bool progressiveSearchEnabled();
+    [[nodiscard]] bool librarySortByCompany() const;
+    [[nodiscard]] QVariantList libraryCompanies() const;
+    void setLibraryCompanyPriority(bool enabled, const QVariantList &companies);
     QString storeDownloadDir();
     static QString defaultLogDir();
     QString logDir();

@@ -13,6 +13,7 @@ struct PreparedKaraokeMedia {
     std::optional<okj::TrackGainKey> sourceGainKey;
     std::optional<qint64> cdgLastDrawMs;
     qint64 elapsedMs{0};
+    bool sourceFileError{false};
 };
 
 // Owns all file access and temporary files; safe to call from a worker thread.

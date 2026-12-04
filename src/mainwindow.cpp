@@ -33,6 +33,7 @@
 #include "songedit.h"
 #include "databasecleanup.h"
 #include "librarynormalizationscan.h"
+#include "librarytab.h"
 #include "soundfxbutton.h"
 #include "src/models/tableviewtooltipfilter.h"
 #include "dbupdater.h"
@@ -98,6 +99,8 @@ void MainWindow::updateIcons() {
     ui->btnRotUp->setIcon(QIcon(thm + "actions/22/go-up.svg"));
     ui->btnRotBottom->setIcon(QIcon(thm + "actions/22/go-bottom.svg"));
     ui->btnRotDown->setIcon(QIcon(thm + "actions/22/go-down.svg"));
+    m_libraryTab->setCompanyPriorityIcons(ui->btnRotTop->icon(), ui->btnRotUp->icon(), ui->btnRotDown->icon(),
+                                        QIcon(thm + "actions/22/view-refresh.svg"));
     ui->pushButton->setIcon(QIcon(thm + "actions/22/edit-find.svg"));
     ui->buttonClearSearch->setIcon(QIcon(thm + "actions/22/edit-clear.svg"));
     ui->buttonClearHistorySearch->setIcon(QIcon(thm + "actions/22/edit-clear.svg"));
@@ -462,6 +465,15 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
     timeBeginPeriod(1);
 #endif
     ui->setupUi(this);
+    m_libraryTab = new LibraryTab(m_database, m_settings, ui->tabWidget);
+    ui->tabWidget->addTab(m_libraryTab, tr("Library"));
+    const auto applyCompanyPriority = [this] {
+        m_karaokeSongsModel.setCompanyPriority(m_libraryTab->companySortEnabled(), m_libraryTab->companyPriority());
+    };
+    connect(m_libraryTab, &LibraryTab::companyPriorityChanged, this, applyCompanyPriority);
+    connect(m_libraryTab, &LibraryTab::trackChanged, this, &MainWindow::refreshLibrarySong);
+    connect(m_libraryTab, &LibraryTab::trashRequested, this, &MainWindow::moveLibraryTrackToTrash);
+    applyCompanyPriority();
     setMouseTracking(true);
     m_normalizationPool.setMaxThreadCount(1);
     m_normalizationPool.setThreadPriority(QThread::LowPriority);
@@ -482,12 +494,15 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
         stopLibraryNormalization();
     });
     connect(&m_karaokeSongsModel, &TableModelKaraokeSongs::libraryLoadFinished, this, [this](bool success) {
+        if (m_shuttingDown)
+            return;
         m_libraryLoadFailed = !success;
         updateDatabaseStatus();
         ui->labelLibraryLoading->setVisible(!success || m_karaokeSongsModel.isLoading());
         if (!success)
             ui->labelLibraryLoading->setText(tr("Could not load song library. See the log for details."));
         if (success) {
+            m_libraryTab->invalidate();
             const int rows = m_historySongsModel.rowCount({});
             if (rows > 0)
                 emit m_historySongsModel.dataChanged(m_historySongsModel.index(0, 0),
@@ -777,6 +792,7 @@ void MainWindow::loadSettings() {
 }
 
 void MainWindow::setupConnections() {
+    connect(m_libraryTab, &LibraryTab::manageSourcesRequested, dbDialog.get(), &DlgDatabase::showNormal);
     connect(ui->btnToggleRotationWindow, &QPushButton::toggled,
             m_rotationDisplay.get(), &RotationDisplay::setDisplayVisible);
     connect(m_rotationDisplay.get(), &RotationDisplay::visibilityChanged, this, [this](bool visible) {
@@ -789,7 +805,10 @@ void MainWindow::setupConnections() {
             &Settings::setHistoryDblClickAction);
     connect(&m_rotModel, &TableModelRotation::songDroppedOnSinger, this, &MainWindow::songDroppedOnSinger);
     connect(dbDialog.get(), &DlgDatabase::databaseUpdateComplete, this, &MainWindow::databaseUpdated);
-    connect(dbDialog.get(), &DlgDatabase::songChanged, this, &MainWindow::refreshLibrarySong);
+    connect(dbDialog.get(), &DlgDatabase::songChanged, this, [this](int id) {
+        refreshLibrarySong(id);
+        m_libraryTab->invalidate();
+    });
     connect(dbDialog.get(), &DlgDatabase::databaseSongAdded, &m_karaokeSongsModel, &TableModelKaraokeSongs::loadData);
     connect(dbDialog.get(), &DlgDatabase::databaseSongAdded, requestsDialog.get(), &DlgRequests::databaseSongAdded);
     connect(dbDialog.get(), &DlgDatabase::databaseCleared, this, &MainWindow::databaseCleared);
@@ -1468,6 +1487,7 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
 {
     m_kAASkip = false;
     const auto filename = request.song.path;
+    m_karaokeMediaPath = filename;
     const auto cancelled = std::make_shared<std::atomic_bool>(false);
     m_mediaPreparationCancelled = cancelled;
     m_preparingSingerId = request.song.singerId;
@@ -1481,6 +1501,8 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
             return;
         m_logger->info("{} Karaoke media preparation took {}ms", m_loggingPrefix, prepared.elapsedMs);
         if (!prepared.error.isEmpty()) {
+            if (prepared.sourceFileError)
+                m_libraryTab->recordPlaybackFailure(selection.song.dbSongId, selection.song.path);
             m_mediaPreparationCancelled.reset();
             setNormalizationKaraokeBusy(false);
             restoreBreakMusicVolume();
@@ -1536,6 +1558,7 @@ void MainWindow::cancelKaraokePlayback()
 
 MainWindow::~MainWindow() {
     m_shuttingDown = true;
+    delete std::exchange(m_libraryTab, nullptr);
     stopLibraryNormalization();
     audioRecorder.stop();
     bmDbDialog->cancelUpdate();
@@ -2595,6 +2618,7 @@ void MainWindow::editSong(const std::shared_ptr<okj::KaraokeSong>& song) {
     }
 
     refreshLibrarySong(songId);
+    m_libraryTab->invalidate();
     if (dialog.renameFile()) {
         m_qModel.loadSinger(m_qModel.getSingerId());
         m_rotModel.loadData();
@@ -2604,53 +2628,76 @@ void MainWindow::editSong(const std::shared_ptr<okj::KaraokeSong>& song) {
 }
 
 void MainWindow::markSongBad(const std::shared_ptr<okj::KaraokeSong>& song) {
-    QMessageBox msgBox;
-    QMessageBox msgBoxResult;
+    QMessageBox msgBox(this);
     msgBox.setWindowTitle("Mark song as bad?");
     msgBox.setText("Would you like to mark the song as bad or remove its files?");
     msgBox.setIcon(QMessageBox::Question);
     msgBox.setInformativeText(song->path);
     auto markBadButton = msgBox.addButton(tr("Mark Bad"), QMessageBox::ActionRole);
-    auto removeFileButton = msgBox.addButton(tr("Remove File"), QMessageBox::ActionRole);
-    auto cancelButton = msgBox.addButton(QMessageBox::Cancel);
+    auto removeFileButton = msgBox.addButton(tr("Move to Trash…"), QMessageBox::ActionRole);
+    msgBox.addButton(QMessageBox::Cancel);
     msgBox.exec();
     if (msgBox.clickedButton() == markBadButton) {
-        m_karaokeSongsModel.markSongBad(song->path);
-        msgBoxResult.setText("File marked as bad and will no longer show up in searches.");
-        msgBoxResult.setIcon(QMessageBox::Information);
-        msgBoxResult.exec();
+        const auto error = okj::markLibraryTrackBad(m_database, song->id, song->path);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, tr("Could not mark track"), error);
+            return;
+        }
+        refreshLibrarySong(song->id);
+        m_libraryTab->invalidate();
+        QMessageBox::information(this, tr("Track marked as bad"),
+            tr("The track is excluded from karaoke search. You can review and restore it in Library → Problem Files."));
     } else if (msgBox.clickedButton() == removeFileButton) {
-        const int songId = song->id;
-        const auto path = song->path;
-        const auto paths = okj::songRemovalPaths(path);
-        QMessageBox confirm(QMessageBox::Warning, tr("Remove song files"),
-            tr("Remove these files from the library and move them to the Trash? "
-               "If Trash is unavailable, the files will be kept under new names in the same folder."),
-            QMessageBox::Yes | QMessageBox::Cancel, this);
-        confirm.setTextFormat(Qt::PlainText);
-        confirm.setInformativeText(paths.join(u'\n'));
-        confirm.setDefaultButton(QMessageBox::Cancel);
-        if (confirm.exec() != QMessageBox::Yes)
-            return;
+        moveLibraryTrackToTrash(song->id, song->path);
+    }
+}
 
-        const auto result = okj::removeSongFiles(m_database, songId, path, paths);
-        if (!result.error.isEmpty()) {
-            QMessageBox error(QMessageBox::Warning, tr("Could not remove song"), result.error, QMessageBox::Ok, this);
-            error.setTextFormat(Qt::PlainText);
-            error.exec();
-            return;
-        }
-        databaseUpdated();
-        m_qModel.loadSinger(m_qModel.getSingerId());
-        m_rotModel.loadData();
-        if (!result.retainedFiles.isEmpty()) {
-            QMessageBox retained(QMessageBox::Information, tr("Song removed from library"),
-                tr("Trash was unavailable. The following files were kept for recovery:"),
-                QMessageBox::Ok, this);
-            retained.setTextFormat(Qt::PlainText);
-            retained.setInformativeText(result.retainedFiles.join(u'\n'));
-            retained.exec();
-        }
+void MainWindow::moveLibraryTrackToTrash(int songId, QString path)
+{
+    const auto isInUse = [this, &path] {
+        return (path == m_karaokeMediaPath && (m_mediaPreparationCancelled || m_startingKaraokePlayback ||
+                    m_karaokePlaybackActive || !m_mediaBackendKar.isPlaybackStopped())) ||
+               (m_pendingKaraokePlayback && m_pendingKaraokePlayback->song.path == path);
+    };
+    const auto showBusy = [this] {
+        QMessageBox::information(this, tr("Track in use"), tr("Wait until the track finishes before moving it to the Trash."));
+    };
+    if (isInUse()) {
+        showBusy();
+        return;
+    }
+    const auto paths = okj::songRemovalPaths(path);
+    QMessageBox confirm(QMessageBox::Warning, tr("Move track files to Trash"),
+        tr("Remove this track from the library and move these files to the Trash? "
+           "Any queued or saved regular-singer entries for the track will also be removed. "
+           "If Trash is unavailable, the files will be kept under new names in the same folder."),
+        QMessageBox::Yes | QMessageBox::Cancel, this);
+    confirm.setTextFormat(Qt::PlainText);
+    confirm.setInformativeText(paths.join(u'\n'));
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    if (confirm.exec() != QMessageBox::Yes)
+        return;
+    if (isInUse()) {
+        showBusy();
+        return;
+    }
+    const auto result = okj::removeSongFiles(m_database, songId, path, paths);
+    if (!result.error.isEmpty()) {
+        QMessageBox error(QMessageBox::Warning, tr("Could not remove song"), result.error, QMessageBox::Ok, this);
+        error.setTextFormat(Qt::PlainText);
+        error.exec();
+        return;
+    }
+    databaseUpdated();
+    m_qModel.loadSinger(m_qModel.getSingerId());
+    m_rotModel.loadData();
+    if (!result.retainedFiles.isEmpty()) {
+        QMessageBox retained(QMessageBox::Information, tr("Song removed from library"),
+            tr("Trash was unavailable. The following files were kept for recovery:"),
+            QMessageBox::Ok, this);
+        retained.setTextFormat(Qt::PlainText);
+        retained.setInformativeText(result.retainedFiles.join(u'\n'));
+        retained.exec();
     }
 }
 
@@ -3675,25 +3722,31 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
     QMainWindow::resizeEvent(event);
     autosizeViews();
     autosizeBmViews();
-    if (ui->tabWidget->currentIndex() == 0) {
+    if (ui->tabWidget->currentWidget() == ui->tabKaraoke) {
         autosizeViews();
         m_bNeedAutoSize = true;
         m_kNeedAutoSize = false;
     }
-    if (ui->tabWidget->currentIndex() == 1) {
+    if (ui->tabWidget->currentWidget() == ui->tab_2) {
         autosizeBmViews();
         m_bNeedAutoSize = false;
+        m_kNeedAutoSize = true;
+    } else if (ui->tabWidget->currentWidget() == m_libraryTab) {
+        m_bNeedAutoSize = true;
         m_kNeedAutoSize = true;
     }
     m_settings.saveWindowState(this);
 }
 
 void MainWindow::tabWidgetCurrentChanged(const int &index) {
-    if (m_bNeedAutoSize && index == 1) {
+    if (m_shuttingDown)
+        return;
+    auto *page = ui->tabWidget->widget(index);
+    if (m_bNeedAutoSize && page == ui->tab_2) {
         autosizeBmViews();
         m_bNeedAutoSize = false;
     }
-    if (m_kNeedAutoSize && index == 0) {
+    if (m_kNeedAutoSize && page == ui->tabKaraoke) {
         autosizeViews();
         m_kNeedAutoSize = false;
     }

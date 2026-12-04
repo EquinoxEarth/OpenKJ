@@ -42,7 +42,7 @@ PreparedCatalog prepareCatalog(const QString &path, const std::atomic_bool &canc
     QSqlQuery query(database);
     query.setForwardOnly(true);
     if (!query.exec("SELECT DISTINCT artist, title FROM dbsongs "
-                    "WHERE discid NOT IN ('!!DROPPED!!', '!!BAD!!') ORDER BY artist, title"))
+                    "WHERE healthExcluded = 0 AND discid != '!!DROPPED!!' ORDER BY artist, title"))
         return {{}, query.lastError().text()};
 
     PreparedCatalog catalog;

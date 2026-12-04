@@ -395,6 +395,22 @@ bool Settings::cdgWindowFullscreen()
     return settings->value("cdgWindowFullscreen", false).toBool();
 }
 
+bool Settings::librarySortByCompany() const
+{
+    return settings->value("library/sortByCompany", false).toBool();
+}
+
+QVariantList Settings::libraryCompanies() const
+{
+    return settings->value("library/companies").toList();
+}
+
+void Settings::setLibraryCompanyPriority(bool enabled, const QVariantList &companies)
+{
+    settings->setValue("library/sortByCompany", enabled);
+    settings->setValue("library/companies", companies);
+}
+
 void Settings::setCdgWindowFullscreen(bool fullScreen)
 {
     settings->setValue("cdgWindowFullscreen", fullScreen);

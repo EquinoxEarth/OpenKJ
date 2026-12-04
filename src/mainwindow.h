@@ -56,6 +56,7 @@
 #include <chrono>
 
 class QMessageBox;
+class LibraryTab;
 
 namespace Ui {
     class MainWindow;
@@ -91,6 +92,7 @@ private:
     QString m_kAANextSongPath;
     SfxEntry m_lastRtClickedSfxBtn;
     QSqlDatabase m_database;
+    LibraryTab *m_libraryTab{};
     TableModelKaraokeSongs m_karaokeSongsModel;
     TableModelQueueSongs m_qModel{m_karaokeSongsModel, this};
     ItemDelegateQueueSongs m_qDelegate{this};
@@ -189,6 +191,7 @@ private:
     int m_preparingSingerId{-1};
     int m_preparingQueueSongId{-1};
     int m_playingQueueSongId{-1};
+    QString m_karaokeMediaPath;
     QSet<int> m_pendingQueueSongTransfers;
     int m_singerPausePending{-1};
     QPointer<QDialog> m_pausedSingersDialog;
@@ -229,6 +232,7 @@ private:
     void startNextBmCrossfade(qint64 durationMs);
     void updateBmCrossfadeButton();
     void refreshLibrarySong(int songId);
+    void moveLibraryTrackToTrash(int songId, QString path);
     void bmAddPlaylist(const QString& title);
     bool bmPlaylistExists(const QString& name);
     void addSfxButton(const QString &filename, const QString &label, bool reset = false);

@@ -77,7 +77,8 @@ private slots:
              "position INT, regular INT, regularid INT, addts TEXT)");
         exec("ALTER TABLE rotationsingers ADD COLUMN paused INTEGER NOT NULL DEFAULT 0");
         exec("CREATE TABLE dbsongs (songid INTEGER PRIMARY KEY, artist TEXT, title TEXT, discid TEXT, "
-             "duration INT, path TEXT, filename TEXT, searchstring TEXT, plays INT, lastplay TEXT)");
+             "duration INT, path TEXT, filename TEXT, searchstring TEXT, plays INT, lastplay TEXT, "
+             "healthExcluded INTEGER NOT NULL DEFAULT 0)");
         exec("CREATE TABLE queuesongs (qsongid INTEGER PRIMARY KEY, singer INT, song INT, "
              "artist INT, title INT, discid INT, path INT, keychg INT, played INT, position INT)");
         exec("CREATE TABLE historySingers (id INTEGER PRIMARY KEY, name TEXT UNIQUE)");
@@ -86,7 +87,8 @@ private slots:
         exec("CREATE TABLE regularVenueSingers (venueId INT, singerId INT)");
         exec("INSERT INTO rotationsingers (singerid, name, position, regular, regularid, addts) VALUES (1, 'A', 0, 0, -1, ''), "
              "(2, 'B', 1, 0, -1, ''), (3, 'Empty', 2, 0, -1, '')");
-        exec("INSERT INTO dbsongs VALUES (1, 'Artist A', 'Song A', 'A', 1000, '/a', 'a', 'a', 0, ''), "
+        exec("INSERT INTO dbsongs (songid, artist, title, discid, duration, path, filename, searchstring, plays, lastplay) "
+             "VALUES (1, 'Artist A', 'Song A', 'A', 1000, '/a', 'a', 'a', 0, ''), "
              "(2, 'Artist B', 'Song B', 'B', 2000, '/b', 'b', 'b', 0, ''), "
              "(3, 'Artist C', 'Song C', 'C', 3000, '/c', 'c', 'c', 0, '')");
         exec("INSERT INTO queuesongs VALUES (11, 1, 1, 1, 1, 1, 1, 0, 0, 0), "

@@ -14,6 +14,7 @@
 #include <QMimeData>
 #include <QStringView>
 #include <array>
+#include <limits>
 #include <stdexcept>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -83,8 +84,7 @@ TableModelKaraokeSongs::TableModelKaraokeSongs(QObject *parent)
                                         m_snapshotChanges.begin() + result->changesApplied);
                 beginResetModel();
             }
-            m_snapshotSortColumn = result->sortColumn;
-            m_snapshotSortOrder = result->sortOrder;
+            m_snapshotSort = std::move(result->sort);
             m_filteredSongs.swap(result->songs);
             m_visibleRows.swap(result->rows);
             endResetModel();
@@ -318,7 +318,8 @@ void TableModelKaraokeSongs::loadData() {
 
 bool TableModelKaraokeSongs::refreshSong(int songId) {
     QSqlQuery query;
-    query.prepare("SELECT songid,artist,title,discid,duration,filename,path,searchstring,plays,lastplay FROM dbsongs WHERE songid=:id");
+    query.prepare("SELECT songid,artist,title,discid,duration,filename,path,searchstring,plays,lastplay,healthExcluded "
+                  "FROM dbsongs WHERE songid=:id");
     query.bindValue(":id", songId);
     if (!query.exec() || !query.next()) {
         m_logger->warn("{} Unable to refresh song {}: {}", m_loggingPrefix, songId, query.lastError().text().toStdString());
@@ -332,7 +333,7 @@ bool TableModelKaraokeSongs::refreshSong(int songId) {
         query.value(4).toInt(), query.value(5).toString(), query.value(6).toString(),
         query.value(7).toString().replace('&', " and ").toLower(),
         query.value(8).toInt(), query.value(9).toDateTime(),
-        query.value(3).toString() == "!!BAD!!", query.value(3).toString() == "!!DROPPED!!"
+        query.value(10).toBool(), query.value(3).toString() == "!!DROPPED!!"
     };
     applySongRecord(record);
     return true;
@@ -359,11 +360,6 @@ void TableModelKaraokeSongs::applySongRecord(const okj::KaraokeSong &record) {
     search(m_lastSearch);
 }
 
-void TableModelKaraokeSongs::reloadIfLoading() {
-    if (m_loadBusy || m_loadPending || m_pendingLibrary)
-        loadData();
-}
-
 void TableModelKaraokeSongs::startLibraryLoad() {
     m_loadPending = false;
     m_loadBusy = true;
@@ -384,7 +380,8 @@ void TableModelKaraokeSongs::startLibraryLoad() {
             } else {
                 QSqlQuery query(db);
                 query.setForwardOnly(true);
-                if (!query.exec("SELECT songid,artist,title,discid,duration,filename,path,searchstring,plays,lastplay FROM dbsongs")) {
+                if (!query.exec("SELECT songid,artist,title,discid,duration,filename,path,searchstring,plays,lastplay,healthExcluded "
+                                "FROM dbsongs")) {
                     data->error = query.lastError().text();
                 } else {
                     while (query.next()) {
@@ -398,7 +395,7 @@ void TableModelKaraokeSongs::startLibraryLoad() {
                             query.value(4).toInt(), query.value(5).toString(), query.value(6).toString(),
                             query.value(7).toString().replace('&', " and ").toLower(),
                             query.value(8).toInt(), query.value(9).toDateTime(),
-                            query.value(3).toString() == "!!BAD!!", query.value(3).toString() == "!!DROPPED!!"
+                            query.value(10).toBool(), query.value(3).toString() == "!!DROPPED!!"
                         });
                         data->byPath.insert(song->path, song);
                         data->byId.insert(song->id, song);
@@ -477,7 +474,7 @@ void TableModelKaraokeSongs::searchExec() {
             snapshot->push_back(searchEntry(song));
         }
         m_searchSnapshot = std::move(snapshot);
-        m_snapshotSortColumn = -2;
+        m_snapshotSort = {-2, Qt::AscendingOrder, {}};
     }
     m_searchPending = false;
     m_searchBusy = true;
@@ -485,23 +482,21 @@ void TableModelKaraokeSongs::searchExec() {
     const auto needles = m_lastSearch.split(' ', Qt::SkipEmptyParts);
     const auto type = m_searchType;
     const bool ignoreApos = m_settings.ignoreAposInSearch();
-    const auto sortColumn = m_sortColumn;
-    const auto sortOrder = m_sortOrder;
+    const SearchSort sort{m_sortColumn, m_sortOrder,
+                          m_sortColumn == COL_SONGID ? m_companyRanks : QHash<QString, int>{}};
     m_searchWatcher.setFuture(QtConcurrent::run(
         [snapshot = m_searchSnapshot, library = m_pendingLibrary, cancellation = m_searchRevision,
-         revision, needles, type, ignoreApos, sortColumn, sortOrder, changes = m_snapshotChanges,
-         snapshotColumn = m_snapshotSortColumn, snapshotOrder = m_snapshotSortOrder]() mutable {
+         revision, needles, type, ignoreApos, sort, changes = m_snapshotChanges,
+         snapshotSort = m_snapshotSort]() mutable {
             QElapsedTimer timer;
             timer.start();
             if (cancellation->load() != revision)
                 return std::shared_ptr<SearchResult>{};
             if (library) {
                 snapshot = library->snapshot;
-                snapshotColumn = library->sortColumn;
-                snapshotOrder = library->sortOrder;
+                snapshotSort = library->sort;
             }
-            const bool needsSort = !snapshot || snapshotColumn != sortColumn ||
-                                   snapshotOrder != sortOrder || (!library && !changes.empty());
+            const bool needsSort = !snapshot || snapshotSort != sort || (!library && !changes.empty());
             if (needsSort) {
                 auto updated = std::make_shared<std::vector<SearchEntry>>();
                 if (snapshot)
@@ -543,6 +538,16 @@ void TableModelKaraokeSongs::searchExec() {
                         updated->push_back(std::move(entry));
                     }
                 }
+                const bool sortByCompany = !sort.companyRanks.isEmpty();
+                if (sortByCompany) {
+                    for (size_t i = 0; i < updated->size(); ++i) {
+                        if (i % 256 == 0 && cancellation->load() != revision)
+                            return std::shared_ptr<SearchResult>{};
+                        auto &entry = (*updated)[i];
+                        const auto prefix = okj::karaokeCompanyPrefix(entry.songidSort);
+                        entry.companyRank = sort.companyRanks.value(prefix, std::numeric_limits<int>::max());
+                    }
+                }
                 // All comparison fields are values captured on the owning thread.
                 // The song pointers are opaque to workers after initial loading.
                 struct Superseded {};
@@ -551,8 +556,16 @@ void TableModelKaraokeSongs::searchExec() {
                     std::sort(updated->begin(), updated->end(), [&](const auto &a, const auto &b) {
                         if ((++comparisons % 1024) == 0 && cancellation->load() != revision)
                             throw Superseded{};
-                        return sortOrder == Qt::AscendingOrder ? entryLess(a, b, sortColumn)
-                                                              : entryLess(b, a, sortColumn);
+                        if (sortByCompany) {
+                            if (a.companyRank != b.companyRank)
+                                return a.companyRank < b.companyRank;
+                            const int idOrder = a.songidSort.compare(b.songidSort);
+                            if (idOrder == 0)
+                                return a.id < b.id;
+                            return sort.order == Qt::AscendingOrder ? idOrder < 0 : idOrder > 0;
+                        }
+                        return sort.order == Qt::AscendingOrder ? entryLess(a, b, sort.column)
+                                                               : entryLess(b, a, sort.column);
                     });
                 } catch (const Superseded &) {
                     return std::shared_ptr<SearchResult>{};
@@ -560,8 +573,7 @@ void TableModelKaraokeSongs::searchExec() {
                 snapshot = std::move(updated);
                 if (library) {
                     library->snapshot = snapshot;
-                    library->sortColumn = sortColumn;
-                    library->sortOrder = sortOrder;
+                    library->sort = sort;
                 }
             }
             auto result = std::make_shared<SearchResult>();
@@ -569,8 +581,7 @@ void TableModelKaraokeSongs::searchExec() {
             if (!library && needsSort)
                 result->snapshot = snapshot;
             result->changesApplied = changes.size();
-            result->sortColumn = sortColumn;
-            result->sortOrder = sortOrder;
+            result->sort = sort;
             result->revision = revision;
             result->songs.reserve(snapshot->size());
             result->rows.reserve(static_cast<int>(snapshot->size()));
@@ -712,7 +723,7 @@ TableModelKaraokeSongs::SearchEntry TableModelKaraokeSongs::searchEntry(
     }
     return {std::move(text), std::move(withoutApostrophes),
             song->artistL, song->titleL, song->songidL, song->filename.toLower(),
-            song->id, song->duration, song->plays, song->lastPlay, song->bad || song->dropped, song};
+            song->id, song->duration, song->plays, song->lastPlay, 0, song->bad || song->dropped, song};
 }
 
 TableModelKaraokeSongs::SnapshotChange TableModelKaraokeSongs::snapshotChange(
@@ -753,6 +764,26 @@ void TableModelKaraokeSongs::sort(int column, Qt::SortOrder order) {
     search(m_lastSearch);
 }
 
+void TableModelKaraokeSongs::setCompanyPriority(bool enabled, const okj::CompanyPriority &companies)
+{
+    QHash<QString, int> ranks;
+    if (enabled) {
+        // Each company occupies consecutive ranks in its own prefix order.
+        for (const auto &company : companies) {
+            for (const auto &configuredPrefix : company) {
+                const auto prefix = okj::karaokeCompanyPrefix(configuredPrefix);
+                if (!prefix.isEmpty() && !ranks.contains(prefix))
+                    ranks.insert(prefix, ranks.size());
+            }
+        }
+    }
+    if (ranks == m_companyRanks)
+        return;
+    m_companyRanks = std::move(ranks);
+    if (m_sortColumn == COL_SONGID)
+        search(m_lastSearch);
+}
+
 void TableModelKaraokeSongs::rebuildVisibleRows() {
     m_visibleRows.clear();
     m_visibleRows.reserve(static_cast<int>(m_filteredSongs.size()));
@@ -781,32 +812,6 @@ void TableModelKaraokeSongs::setSongDuration(const QString &path, unsigned int d
     if (row != m_visibleRows.cend())
         emit dataChanged(index(row.value(), COL_DURATION), index(row.value(), COL_DURATION),
                          QVector<int>(Qt::DisplayRole));
-}
-
-void TableModelKaraokeSongs::markSongBad(QString path) {
-    QSqlQuery query;
-    query.prepare("UPDATE dbsongs SET discid='!!BAD!!' WHERE path == :path");
-    query.bindValue(":path", path);
-    query.exec();
-
-    emit layoutAboutToBeChanged();
-    auto newFilteredEnd = std::remove_if(m_filteredSongs.begin(), m_filteredSongs.end(),
-                                         [&path](const std::shared_ptr<okj::KaraokeSong> &song) {
-                                             return (song->path == path);
-                                         });
-    m_filteredSongs.erase(newFilteredEnd, m_filteredSongs.end());
-    rebuildVisibleRows();
-    emit layoutChanged();
-
-    auto songEntry = std::find_if(m_allSongs.begin(), m_allSongs.end(),
-                                         [&path](const std::shared_ptr<okj::KaraokeSong> &song) {
-                                             return (song->path == path);
-                                         });
-    if (songEntry != m_allSongs.end())
-        songEntry->get()->bad = true;
-    invalidateSearchSnapshot();
-    search(m_lastSearch);
-    reloadIfLoading();
 }
 
 int TableModelKaraokeSongs::addSong(okj::KaraokeSong song) {

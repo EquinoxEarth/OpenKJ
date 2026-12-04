@@ -110,6 +110,12 @@ set(SOURCE_FILES
         src/mediabackend.cpp
         src/audionormalization.cpp
         src/librarynormalizationscan.cpp
+        src/librarycatalog.cpp
+        src/librarycompanypriority.h
+        src/librarytab.cpp
+        src/librarytab.h
+        src/librarytabdata.cpp
+        src/librarytrackhealth.cpp
         src/trackgaincache.cpp
         src/mzarchive.cpp
         src/mediapreparation.cpp
@@ -348,6 +354,22 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
         Qt6::Svg Qt6::Concurrent spdlog::spdlog)
     add_test(NAME library-sort COMMAND openkj-library-sort-test)
     set_tests_properties(library-sort PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(openkj-library-catalog-test packaging/library_catalog_test.cpp src/librarycatalog.cpp)
+    target_link_libraries(openkj-library-catalog-test PRIVATE Qt6::Core Qt6::Sql)
+    add_test(NAME library-catalog COMMAND openkj-library-catalog-test)
+    set_tests_properties(library-catalog PROPERTIES TIMEOUT 20)
+    add_executable(openkj-library-tab-data-test packaging/library_tab_data_test.cpp
+        src/librarytabdata.cpp src/librarytrackhealth.cpp src/databaseschema.cpp src/mzarchive.cpp)
+    target_link_libraries(openkj-library-tab-data-test PRIVATE Qt6::Test Qt6::Sql spdlog::spdlog zip)
+    add_test(NAME library-tab-data COMMAND openkj-library-tab-data-test)
+    set_tests_properties(library-tab-data PROPERTIES TIMEOUT 25)
+    add_executable(openkj-library-tab-test packaging/library_tab_test.cpp
+        src/librarytab.cpp src/librarytabdata.cpp src/librarycatalog.cpp src/librarytrackhealth.cpp
+        src/databaseschema.cpp src/mzarchive.cpp src/settings.cpp src/simplecrypt.cpp)
+    target_link_libraries(openkj-library-tab-test PRIVATE Qt6::Test Qt6::Widgets Qt6::Sql
+        Qt6::Concurrent spdlog::spdlog zip)
+    add_test(NAME library-tab COMMAND openkj-library-tab-test)
+    set_tests_properties(library-tab PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(openkj-break-song-lookups-test
         packaging/break_song_lookups_test.cpp src/models/tablemodelbreaksongs.cpp
         src/models/tablemodelplaylistsongs.cpp src/settings.cpp src/simplecrypt.cpp src/resources.qrc)

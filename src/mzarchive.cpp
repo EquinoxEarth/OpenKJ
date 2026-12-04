@@ -168,10 +168,12 @@ bool MzArchive::extractCdg(const QString& destPath, const QString& destFile, con
     return extracted;
 }
 
-bool MzArchive::isValidKaraokeFile(bool logErrors)
+bool MzArchive::isValidKaraokeFile(bool logErrors, const std::atomic_bool *cancelled)
 {
-    if (!findEntries(logErrors))
+    if (!findEntries(logErrors, cancelled))
     {
+        if (cancelled && cancelled->load())
+            return false;
         if (!m_cdgFound)
         {
             if (logErrors)
@@ -222,8 +224,10 @@ bool MzArchive::findAudio()
     return m_audioFound;
 }
 
-bool MzArchive::findEntries(bool logErrors)
+bool MzArchive::findEntries(bool logErrors, const std::atomic_bool *cancelled)
 {
+    if (cancelled && cancelled->load())
+        return false;
     if (m_audioFound && m_cdgFound)
         return true;
 
@@ -244,6 +248,8 @@ bool MzArchive::findEntries(bool logErrors)
     zip_int64_t num_files = zip_get_num_entries(z, 0);
     for (zip_int64_t i = 0; i < num_files; i++)
     {
+        if (cancelled && cancelled->load())
+            break;
         zip_stat_t st;
         zip_stat_init(&st);
         if (zip_stat_index(z, i, 0, &st) == 0)
@@ -271,5 +277,9 @@ bool MzArchive::findEntries(bool logErrors)
         }
     }
     zip_close(z);
+    if (cancelled && cancelled->load()) {
+        setArchiveFile(archiveFile);
+        return false;
+    }
     return m_audioFound && m_cdgFound;
 }

@@ -128,17 +128,20 @@ class NetworkHandlingTest : public QObject
         db.setDatabaseName(path);
         QVERIFY2(db.open(), qPrintable(db.lastError().text()));
         QSqlQuery query(db);
-        QVERIFY(query.exec("CREATE TABLE dbsongs (artist TEXT COLLATE NOCASE, title TEXT COLLATE NOCASE, discid TEXT)"));
-        QVERIFY(query.exec("INSERT INTO dbsongs VALUES ('Excluded', 'Bad', '!!BAD!!'), "
-                           "('Excluded', 'Dropped', '!!DROPPED!!'), ('Excluded', 'No disc', NULL)"));
+        QVERIFY(query.exec("CREATE TABLE dbsongs (artist TEXT COLLATE NOCASE, title TEXT COLLATE NOCASE, "
+                           "discid TEXT, healthExcluded INTEGER NOT NULL DEFAULT 0)"));
+        QVERIFY(query.exec("INSERT INTO dbsongs VALUES ('Excluded', 'Bad', 'SC01', 1), "
+                           "('Excluded', 'Dropped', '!!DROPPED!!', 0), ('Excluded', 'No disc', NULL, 0)"));
         if (distinctSongs >= 2) {
             // These distinct pairs have the same concatenation and one appears twice.
-            QVERIFY(query.exec("INSERT INTO dbsongs VALUES ('AB', 'C', '001'), ('A', 'BC', '002'), ('A', 'BC', '003')"));
+            QVERIFY(query.exec("INSERT INTO dbsongs (artist, title, discid) "
+                               "VALUES ('AB', 'C', '001'), ('A', 'BC', '002'), ('A', 'BC', '003')"));
         }
         const int generated = distinctSongs >= 2 ? distinctSongs - 2 : distinctSongs;
         if (generated > 0) {
             QVERIFY(query.exec(QStringLiteral("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < %1) "
-                                              "INSERT INTO dbsongs SELECT 'Singer', printf('Song %04d', i), 'TEST' FROM n")
+                                              "INSERT INTO dbsongs (artist, title, discid) "
+                                              "SELECT 'Singer', printf('Song %04d', i), 'TEST' FROM n")
                                    .arg(generated)));
         }
     }

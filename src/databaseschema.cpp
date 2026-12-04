@@ -74,7 +74,7 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
     if (version < 105 && !addColumn("rotationSingers", "addts", "TIMESTAMP"))
         return query.lastError().text();
 
-    constexpr int currentVersion = 111;
+    constexpr int currentVersion = 112;
     if (version < 106) {
         if (!query.exec("CREATE TABLE IF NOT EXISTS dbSongHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, filepath TEXT, artist TEXT, title TEXT, songid TEXT, timestamp TIMESTAMP)") ||
             !query.exec("CREATE INDEX IF NOT EXISTS idx_filepath ON dbSongHistory(filepath)") ||
@@ -153,8 +153,36 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
     if (version < 111 && !addColumn("regularVenues", "tag", "TEXT NOT NULL DEFAULT ''"))
         return query.lastError().text();
 
+    if (version < 112) {
+        if (!addColumn("dbsongs", "healthFlagged", "INTEGER NOT NULL DEFAULT 0") ||
+            !addColumn("dbsongs", "healthExcluded", "INTEGER NOT NULL DEFAULT 0") ||
+            !addColumn("dbsongs", "healthIssue", "INTEGER NOT NULL DEFAULT 0") ||
+            !addColumn("dbsongs", "healthCheckedAt", "TEXT"))
+            return query.lastError().text();
+
+        // Mark Bad used to overwrite discid but left the generated search text intact.
+        // Recover the original ID only when the prefix exactly matches that format.
+        if (!query.exec(R"SQL(
+            WITH marked AS (
+                SELECT songid, searchstring, filename || ' ' || artist || ' ' || title || ' ' AS prefix
+                FROM dbSongs WHERE discid = '!!BAD!!'
+            ), recovered AS (
+                SELECT songid, substr(searchstring, length(prefix) + 1) AS originalId
+                FROM marked WHERE substr(searchstring, 1, length(prefix)) = prefix
+            )
+            UPDATE dbSongs SET healthFlagged = 1, healthExcluded = 1,
+                discid = COALESCE((
+                    SELECT originalId FROM recovered WHERE recovered.songid = dbSongs.songid
+                    AND originalId COLLATE NOCASE NOT IN ('!!BAD!!', '!!DROPPED!!')
+                ), '')
+            WHERE discid = '!!BAD!!'
+        )SQL"))
+            return query.lastError().text();
+    }
+
     // Catch required schema missing from an older, incorrectly advanced database.
-    if (!query.exec("SELECT searchstring, plays, lastplay, moveFingerprint FROM dbsongs LIMIT 0") ||
+    if (!query.exec("SELECT searchstring, plays, lastplay, moveFingerprint, healthFlagged, healthExcluded, "
+                    "healthIssue, healthCheckedAt FROM dbsongs LIMIT 0") ||
         !query.exec("SELECT addts, paused FROM rotationSingers LIMIT 0") ||
         !query.exec("SELECT custompattern FROM sourceDirs LIMIT 0") ||
         !query.exec("SELECT patternid FROM custompatterns LIMIT 0") ||

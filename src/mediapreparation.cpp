@@ -18,6 +18,7 @@ PreparedKaraokeMedia prepareKaraokeZip(const QString &filename,
     MzArchive archive(filename);
     if (!archive.checkCDG() || !archive.checkAudio()) {
         result.error = QStringLiteral("Zip file does not contain a valid karaoke track.  CDG or audio file missing or corrupt.");
+        result.sourceFileError = true;
     } else if (!cancelled->load()) {
         result.directory = std::make_shared<QTemporaryDir>();
         if (!result.directory->isValid()) {
@@ -74,16 +75,20 @@ PreparedKaraokeMedia prepareKaraokePair(const QString &filename,
     const QFileInfo cdg(filename);
     if (!cdg.isFile() || !cdg.isReadable()) {
         result.error = QStringLiteral("CDG file missing or unreadable.");
+        result.sourceFileError = true;
     } else if (cdg.size() == 0) {
         result.error = QStringLiteral("CDG file contains no data.");
+        result.sourceFileError = true;
     } else {
         const auto audioPath = findMatchingAudioFile(filename);
         const QFileInfo audio(audioPath);
-        if (!audio.isFile() || !audio.isReadable())
+        if (!audio.isFile() || !audio.isReadable()) {
             result.error = QStringLiteral("Audio file missing or unreadable.");
-        else if (audio.size() == 0)
+            result.sourceFileError = true;
+        } else if (audio.size() == 0) {
             result.error = QStringLiteral("Audio file contains no data.");
-        else if (!stageFiles) {
+            result.sourceFileError = true;
+        } else if (!stageFiles) {
             result.cdgFile = filename;
             result.audioFile = audioPath;
         } else if (!cancelled->load()) {
@@ -123,10 +128,13 @@ PreparedKaraokeMedia prepareKaraokeVideo(const QString &filename,
     QFile source(video.absoluteFilePath());
     if (!video.isFile()) {
         result.error = QStringLiteral("Video file missing or unreadable.");
+        result.sourceFileError = true;
     } else if (!source.open(QIODevice::ReadOnly)) {
         result.error = QStringLiteral("Unable to open video file: ") + source.errorString();
+        result.sourceFileError = true;
     } else if (source.size() == 0) {
         result.error = QStringLiteral("Video file contains no data.");
+        result.sourceFileError = true;
     } else if (!cancelled->load()) {
         result.audioFile = source.fileName();
     }

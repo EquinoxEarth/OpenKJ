@@ -25,7 +25,7 @@ public:
     bool extractAudio(const QString& destPath, const QString& destFile,
                       const std::atomic_bool *cancelled = nullptr, bool log = true);
     bool extractCdg(const QString& destPath, const QString& destFile, const std::atomic_bool *cancelled = nullptr);
-    bool isValidKaraokeFile(bool logErrors = true);
+    bool isValidKaraokeFile(bool logErrors = true, const std::atomic_bool *cancelled = nullptr);
     QString getLastError();
 
 private:
@@ -42,7 +42,7 @@ private:
     bool m_cdgSupportedCompression{true};
     bool m_cdgFound{false};
     bool m_audioFound{false};
-    bool findEntries(bool logErrors = true);
+    bool findEntries(bool logErrors = true, const std::atomic_bool *cancelled = nullptr);
     QStringList audioExtensions;
     std::string m_loggingPrefix{"[MZArchive]"};
     std::shared_ptr<spdlog::logger> m_logger;

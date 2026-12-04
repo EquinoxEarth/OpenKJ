@@ -10,6 +10,7 @@
 #include <QFutureWatcher>
 #include <atomic>
 #include "settings.h"
+#include "librarycompanypriority.h"
 #include <spdlog/spdlog.h>
 #include <spdlog/async_logger.h>
 #include "okjtypes.h"
@@ -47,6 +48,7 @@ public:
     bool refreshSong(int songId);
     bool isLoading() const { return m_loadBusy || m_loadPending || bool(m_pendingLibrary); }
     void sort(int column, Qt::SortOrder order) override;
+    void setCompanyPriority(bool enabled, const okj::CompanyPriority &companies);
     void search(const QString &searchString);
     void setSearchType(SearchType type);
     int getIdForPath(const QString &path);
@@ -54,7 +56,6 @@ public:
     void applySongPlay(int songId, int plays, const QDateTime &playedAt);
     // Requires an existing song ID; throws std::out_of_range if absent.
     okj::KaraokeSong &getSong(int songId);
-    void markSongBad(QString path);
     int addSong(okj::KaraokeSong song);
 
 
@@ -80,6 +81,7 @@ private:
         int id;
         int duration, plays;
         QDateTime lastPlay;
+        int companyRank = 0;
         bool excluded;
         std::shared_ptr<okj::KaraokeSong> song;
     };
@@ -93,6 +95,12 @@ private:
     std::vector<SnapshotChange> m_snapshotChanges;
     QHash<int, okj::KaraokeSong> m_recordsDuringLoad;
     void applySongRecord(const okj::KaraokeSong &record);
+    struct SearchSort {
+        int column = -1;
+        Qt::SortOrder order = Qt::AscendingOrder;
+        QHash<QString, int> companyRanks;
+        bool operator==(const SearchSort &) const = default;
+    };
     struct LibraryData {
         quint64 revision = 0;
         qint64 elapsedMs = 0;
@@ -101,14 +109,12 @@ private:
         QHash<QString, std::weak_ptr<okj::KaraokeSong>> byPath;
         QHash<int, std::weak_ptr<okj::KaraokeSong>> byId;
         std::shared_ptr<const std::vector<SearchEntry>> snapshot;
-        int sortColumn = -1;
-        Qt::SortOrder sortOrder = Qt::AscendingOrder;
+        SearchSort sort;
     };
     struct SearchResult {
         quint64 revision;
         size_t changesApplied = 0;
-        int sortColumn = -1;
-        Qt::SortOrder sortOrder = Qt::AscendingOrder;
+        SearchSort sort;
         qint64 elapsedMs = 0;
         std::vector<std::shared_ptr<okj::KaraokeSong>> songs;
         QHash<int, int> rows;
@@ -116,8 +122,7 @@ private:
         std::shared_ptr<const std::vector<SearchEntry>> snapshot;
     };
     std::shared_ptr<const std::vector<SearchEntry>> m_searchSnapshot;
-    int m_snapshotSortColumn = -2; // -1 is a valid request for natural (ID) order.
-    Qt::SortOrder m_snapshotSortOrder = Qt::AscendingOrder;
+    SearchSort m_snapshotSort{-2, Qt::AscendingOrder, {}}; // -1 is natural (ID) order.
     QFutureWatcher<std::shared_ptr<SearchResult>> m_searchWatcher{this};
     std::shared_ptr<std::atomic<quint64>> m_searchRevision = std::make_shared<std::atomic<quint64>>(0);
     bool m_searchBusy = false;
@@ -133,8 +138,8 @@ private:
     QHash<int, HistoryChange> m_historyDuringLoad;
     int m_sortColumn = COL_ID;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
+    QHash<QString, int> m_companyRanks;
     void startLibraryLoad();
-    void reloadIfLoading();
     static bool entryLess(const SearchEntry &a, const SearchEntry &b, int column);
     QString m_lastSearch;
     int m_curFontHeight{0};

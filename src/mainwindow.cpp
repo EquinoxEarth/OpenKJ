@@ -120,7 +120,10 @@ void MainWindow::updateIcons() {
     ui->btnQDown->setIcon(QIcon(thm + "actions/22/go-down.svg"));
     ui->buttonPause->setIcon(QIcon(thm + "actions/22/media-playback-pause.svg"));
     ui->buttonStop->setIcon(QIcon(thm + "actions/22/media-playback-stop.svg"));
-    ui->labelVolume->setPixmap(QPixmap(thm + "actions/16/player-volume.svg"));
+    const QPixmap volumeIcon(thm + "actions/16/player-volume.svg");
+    ui->labelVolume->setPixmap(volumeIcon);
+    ui->labelVolumeBm->setPixmap(volumeIcon);
+    ui->labelQuickBmVolume->setPixmap(volumeIcon);
     ui->pushButtonTempoDn->setIcon(QIcon(thm + "actions/22/downindicator.svg"));
     ui->pushButtonTempoUp->setIcon(QIcon(thm + "actions/22/upindicator.svg"));
     ui->pushButtonKeyDn->setIcon(QIcon(thm + "actions/22/downindicator.svg"));
@@ -138,7 +141,6 @@ void MainWindow::updateIcons() {
     ui->btnPlUp->setIcon(QIcon(thm + "actions/22/go-up.svg"));
     ui->btnPlBottom->setIcon(QIcon(thm + "actions/22/go-bottom.svg"));
     ui->btnPlDown->setIcon(QIcon(thm + "actions/22/go-down.svg"));
-    ui->labelVolumeBm->setPixmap(QPixmap(thm + "actions/16/player-volume.svg"));
     ui->buttonBmSearch->setIcon(QIcon(thm + "actions/22/edit-find.svg"));
 
     requestsDialog->updateIcons();

@@ -2065,6 +2065,9 @@ QPushButton:default {
                       <property name="spacing">
                        <number>4</number>
                       </property>
+                      <property name="topMargin">
+                       <number>2</number>
+                      </property>
                       <item>
                        <widget class="QToolButton" name="buttonQuickBmPlayPause">
                         <property name="toolTip">
@@ -2072,6 +2075,12 @@ QPushButton:default {
                         </property>
                         <property name="accessibleName">
                          <string>Play Break Music</string>
+                        </property>
+                        <property name="iconSize">
+                         <size>
+                          <width>24</width>
+                          <height>24</height>
+                         </size>
                         </property>
                        </widget>
                       </item>
@@ -2083,6 +2092,12 @@ QPushButton:default {
                         <property name="accessibleName">
                          <string>Stop Break Music</string>
                         </property>
+                        <property name="iconSize">
+                         <size>
+                          <width>24</width>
+                          <height>24</height>
+                         </size>
+                        </property>
                        </widget>
                       </item>
                       <item>
@@ -2092,6 +2107,12 @@ QPushButton:default {
                         </property>
                         <property name="accessibleName">
                          <string>Skip to next song</string>
+                        </property>
+                        <property name="iconSize">
+                         <size>
+                          <width>24</width>
+                          <height>24</height>
+                         </size>
                         </property>
                        </widget>
                       </item>
@@ -2103,12 +2124,24 @@ QPushButton:default {
                         <property name="accessibleName">
                          <string>Crossfade to next song</string>
                         </property>
+                        <property name="iconSize">
+                         <size>
+                          <width>24</width>
+                          <height>24</height>
+                         </size>
+                        </property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QLabel" name="labelQuickBmVolume">
-                        <property name="text">
-                         <string>Volume</string>
+                        <property name="sizePolicy">
+                         <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                          <horstretch>0</horstretch>
+                          <verstretch>0</verstretch>
+                         </sizepolicy>
+                        </property>
+                        <property name="pixmap">
+                         <pixmap resource="resources.qrc">:/theme/Icons/okjbreeze/actions/16/player-volume.svg</pixmap>
                         </property>
                         <property name="buddy">
                          <cstring>sliderQuickBmVolume</cstring>
@@ -3684,10 +3717,10 @@ QPushButton:default {
      <addaction name="actionVideoMedium"/>
      <addaction name="actionVideoLarge"/>
     </widget>
-    <addaction name="actionNow_Playing"/>
-    <addaction name="actionSound_Clips"/>
     <addaction name="actionVideo_Output_2"/>
+    <addaction name="actionNow_Playing"/>
     <addaction name="actionMultiplex_Controls"/>
+    <addaction name="actionSound_Clips"/>
     <addaction name="menuVideo_Output_Size"/>
    </widget>
    <widget class="QMenu" name="menuTesting">
@@ -3852,7 +3885,7 @@ QPushButton:default {
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Now  Playing</string>
+    <string>Now Playing</string>
    </property>
   </action>
   <action name="actionSound_Clips">

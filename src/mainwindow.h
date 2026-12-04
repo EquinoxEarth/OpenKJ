@@ -209,6 +209,7 @@ private:
     void continueKaraokePlayback();
     bool prepareKaraokeSelection(KaraokePlaybackRequest &request);
     void recordKaraokeStart(const KaraokePlaybackRequest &request);
+    void setKaraokeNowPlaying(bool hasSong);
     bool discardKaraokeStart();
     void cancelKaraokePlayback();
     void stopKaraokePlayback();
@@ -225,12 +226,17 @@ private:
     void updateIcons();
     void setupShortcuts();
     void setupConnections();
+    void setupBreakMusicPanel();
     void loadSettings();
+    void updateMainWindowVideoPreview(bool visible);
+    void setBmPlayingTitle(const QString &title);
     void resetBmLabels();
     void play(const QString &karaokeFilePath);
     void restoreBreakMusicVolume();
+    void toggleBreakMusicPlayback();
+    void playBmPlaylistSong(PlaylistSong song);
     void startNextBmCrossfade(qint64 durationMs);
-    void updateBmCrossfadeButton();
+    void updateBreakMusicControls();
     void refreshLibrarySong(int songId);
     void moveLibraryTrackToTrash(int songId, QString path);
     void bmAddPlaylist(const QString& title);

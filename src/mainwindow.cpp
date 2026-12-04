@@ -52,6 +52,17 @@
 #include <timeapi.h>
 #endif
 
+namespace {
+QString breakMusicIconDirectory(const QWidget &button)
+{
+    const auto &palette = button.palette();
+    const bool lightIcons = palette.color(QPalette::Active, QPalette::ButtonText).lightness() >
+                            palette.color(QPalette::Active, QPalette::Button).lightness();
+    return lightIcons ? QStringLiteral(":/theme/Icons/okjbreeze-dark/actions/22/")
+                      : QStringLiteral(":/theme/Icons/okjbreeze/actions/22/");
+}
+}
+
 #pragma clang diagnostic push
 #pragma ide diagnostic ignored "OCDFAInspection"
 void MainWindow::addSfxButton(const QString &filename, const QString &label, bool reset) {
@@ -115,10 +126,14 @@ void MainWindow::updateIcons() {
     ui->pushButtonKeyDn->setIcon(QIcon(thm + "actions/22/downindicator.svg"));
     ui->pushButtonKeyUp->setIcon(QIcon(thm + "actions/22/upindicator.svg"));
     ui->btnSfxStop->setIcon(QIcon(thm + "actions/22/media-playback-stop.svg"));
-    ui->buttonBmPause->setIcon(QIcon(thm + "actions/22/media-playback-pause.svg"));
-    ui->buttonBmStop->setIcon(QIcon(thm + "actions/22/media-playback-stop.svg"));
-    ui->buttonBmNext->setIcon(style()->standardIcon(QStyle::SP_MediaSkipForward));
-    ui->buttonBmCrossfade->setIcon(QIcon(thm + "actions/22/media-playback-crossfade.svg"));
+    const auto bmIcons = breakMusicIconDirectory(*ui->buttonBmPause);
+    ui->buttonBmPause->setIcon(QIcon(bmIcons + "media-playback-pause.svg"));
+    ui->buttonBmStop->setIcon(QIcon(bmIcons + "media-playback-stop.svg"));
+    ui->buttonBmNext->setIcon(QIcon(bmIcons + "media-skip-forward.svg"));
+    ui->buttonBmCrossfade->setIcon(QIcon(bmIcons + "media-playback-crossfade.svg"));
+    ui->buttonQuickBmStop->setIcon(ui->buttonBmStop->icon());
+    ui->buttonQuickBmNext->setIcon(ui->buttonBmNext->icon());
+    ui->buttonQuickBmCrossfade->setIcon(ui->buttonBmCrossfade->icon());
     ui->btnPlTop->setIcon(QIcon(thm + "actions/22/go-top.svg"));
     ui->btnPlUp->setIcon(QIcon(thm + "actions/22/go-up.svg"));
     ui->btnPlBottom->setIcon(QIcon(thm + "actions/22/go-bottom.svg"));
@@ -215,9 +230,8 @@ void MainWindow::setupShortcuts() {
 
     m_scutBVolDn.setKey(m_settings.loadShortcutKeySequence("bVolDn"));
     m_scutBVolDn.setContext(Qt::ApplicationShortcut);
-    connect(&m_scutBVolDn, &QShortcut::activated, [&]() {
-        if (int curVol = m_mediaBackendBm.getVolume(); curVol > 0)
-            m_mediaBackendBm.setVolume(curVol - 1);
+    connect(&m_scutBVolDn, &QShortcut::activated, this, [this] {
+        ui->sliderBmVolume->setValue(ui->sliderBmVolume->value() - 1);
     });
 
     m_scutBVolMute.setKey(m_settings.loadShortcutKeySequence("bVolMute"));
@@ -228,9 +242,8 @@ void MainWindow::setupShortcuts() {
 
     m_scutBVolUp.setKey(m_settings.loadShortcutKeySequence("bVolUp"));
     m_scutBVolUp.setContext(Qt::ApplicationShortcut);
-    connect(&m_scutBVolUp, &QShortcut::activated, [&]() {
-        if (int curVol = m_mediaBackendBm.getVolume(); curVol < 100)
-            m_mediaBackendBm.setVolume(curVol + 1);
+    connect(&m_scutBVolUp, &QShortcut::activated, this, [this] {
+        ui->sliderBmVolume->setValue(ui->sliderBmVolume->value() + 1);
     });
 
     m_scutJumpToSearch.setKey(m_settings.loadShortcutKeySequence("jumpToSearch"));
@@ -685,7 +698,6 @@ void MainWindow::loadSettings() {
     m_mediaBackendKar.setUseSilenceDetection(m_settings.audioDetectSilence());
     m_mediaBackendBm.setUseFader(m_settings.audioUseFaderBm());
     m_mediaBackendBm.setBreakMusicCrossfadeSeconds(m_settings.breakMusicCrossfadeSeconds());
-    updateBmCrossfadeButton();
     m_settings.restoreWindowState(requestsDialog.get());
     m_settings.restoreWindowState(dbDialog.get());
     m_settings.restoreSplitterState(ui->splitter);
@@ -717,7 +729,10 @@ void MainWindow::loadSettings() {
     }
     ui->pushButtonIncomingRequests->setVisible(m_settings.requestServerEnabled());
     ui->btnToggleCdgWindow->setChecked(m_settings.showCdgWindow());
-    ui->groupBoxNowPlaying->setVisible(m_settings.showMainWindowNowPlaying());
+    ui->labelTitle->setScrollOnOverflow(true);
+    ui->labelArtist->setScrollOnOverflow(true);
+    setKaraokeNowPlaying(false);
+    ui->nowPlayingCaption->setVisible(m_settings.showMainWindowNowPlaying());
     ui->groupBoxSoundClips->setVisible(m_settings.showMainWindowSoundClips());
     if (m_settings.showMainWindowSoundClips()) {
         ui->groupBoxSoundClips->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -736,7 +751,7 @@ void MainWindow::loadSettings() {
     }
     m_rotModel.setCurrentSinger(m_settings.currentRotationPosition());
     m_rotDelegate.setCurrentSinger(m_settings.currentRotationPosition());
-    ui->videoPreview->setVisible(m_settings.showMainWindowVideo());
+    updateMainWindowVideoPreview(m_settings.showMainWindowVideo());
     ui->actionNow_Playing->setChecked(m_settings.showMainWindowNowPlaying());
     ui->actionSound_Clips->setChecked(m_settings.showMainWindowSoundClips());
     ui->actionVideo_Output_2->setChecked(m_settings.showMainWindowVideo());
@@ -1071,27 +1086,21 @@ void MainWindow::setupConnections() {
     eqPanel->setObjectName("equalizerPanel");
     eqPanel->setFrequencyLabelsVisible(m_settings.mainWindowVideoSize() != Settings::Small);
     ui->verticalLayout_10->insertWidget(
-        ui->verticalLayout_10->indexOf(ui->widgetMplxControls), eqPanel);
+        ui->verticalLayout_10->indexOf(ui->breakMusicQuickPanel), eqPanel);
     connect(eqPanel, &DlgEq::bmEqBypassChanged, &m_mediaBackendBm, &MediaBackend::setEqBypass);
     connect(eqPanel, &DlgEq::karEqBypassChanged, &m_mediaBackendKar, &MediaBackend::setEqBypass);
     connect(eqPanel, &DlgEq::bmEqLevelChanged, &m_mediaBackendBm, &MediaBackend::setEqLevel);
     connect(eqPanel, &DlgEq::karEqLevelChanged, &m_mediaBackendKar, &MediaBackend::setEqLevel);
 
-    auto *eqButton = new QToolButton(ui->progressFrame_2);
-    eqButton->setObjectName("buttonEqualizer");
-    eqButton->setText(tr("EQ"));
-    eqButton->setToolTip(tr("Show or hide the equalizer"));
-    eqButton->setCheckable(true);
-    eqButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    ui->horizontalLayout_14->addWidget(eqButton);
-    connect(eqButton, &QToolButton::toggled, this, [this, eqPanel, eqButton](bool expanded) {
+    connect(ui->buttonEqualizer, &QToolButton::toggled, this, [this, eqPanel](bool expanded) {
         eqPanel->setVisible(expanded);
-        eqButton->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        ui->buttonEqualizer->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
         m_settings.setEqPanelExpanded(expanded);
     });
-    eqPanel->setVisible(m_settings.eqPanelExpanded());
-    eqButton->setArrowType(Qt::RightArrow);
-    eqButton->setChecked(m_settings.eqPanelExpanded());
+    const bool eqExpanded = m_settings.eqPanelExpanded();
+    eqPanel->setVisible(eqExpanded);
+    ui->buttonEqualizer->setChecked(eqExpanded);
+    setupBreakMusicPanel();
     connect(ui->pushButtonIncomingRequests, &QPushButton::clicked, requestsDialog.get(), &DlgRequests::show);
     connect(ui->pushButtonShop, &QPushButton::clicked, dlgSongShop.get(), &DlgSongShop::show);
     connect(ui->actionSong_Shop, &QAction::triggered, dlgSongShop.get(), &DlgSongShop::show);
@@ -1119,8 +1128,8 @@ void MainWindow::setupConnections() {
     connect(ui->actionVideoLarge, &QAction::triggered, this, &MainWindow::actionVideoLargeTriggered);
     connect(ui->actionVideoSmall, &QAction::triggered, this, &MainWindow::actionVideoSmallTriggered);
     connect(ui->actionVideoMedium, &QAction::triggered, this, &MainWindow::actionVideoMediumTriggered);
-    connect(ui->actionVideo_Output_2, &QAction::toggled, ui->videoPreview, &VideoDisplay::setVisible);
     connect(ui->actionVideo_Output_2, &QAction::toggled, &m_settings, &Settings::setShowMainWindowVideo);
+    connect(ui->actionVideo_Output_2, &QAction::toggled, this, &MainWindow::updateMainWindowVideoPreview);
     connect(ui->actionKaraoke_torture, &QAction::triggered, this, &MainWindow::actionKaraokeTorture);
     connect(ui->actionK_B_torture, &QAction::triggered, this, &MainWindow::actionKAndBTorture);
     connect(ui->actionBurn_in, &QAction::triggered, this, &MainWindow::actionBurnIn);
@@ -1159,6 +1168,44 @@ void MainWindow::setupConnections() {
         m_queueLayout.schedule();
     });
 
+}
+
+void MainWindow::setupBreakMusicPanel()
+{
+    // The hidden tab gives these controls the same native pane frame as EQ.
+    ui->breakMusicQuickPage->setBackgroundRole(QPalette::AlternateBase);
+    ui->labelQuickBmPlaying->setScrollOnOverflow(true);
+
+    const auto setExpanded = [this](bool expanded) {
+        ui->breakMusicQuickPanel->setVisible(expanded);
+        ui->buttonBreakMusicPanel->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+    };
+    const bool expanded = m_settings.breakMusicPanelExpanded();
+    setExpanded(expanded);
+    ui->buttonBreakMusicPanel->setChecked(expanded);
+    connect(ui->buttonBreakMusicPanel, &QToolButton::toggled, this, setExpanded);
+    connect(ui->buttonBreakMusicPanel, &QToolButton::toggled,
+            &m_settings, &Settings::setBreakMusicPanelExpanded);
+
+    connect(ui->buttonQuickBmPlayPause, &QToolButton::clicked, this, &MainWindow::toggleBreakMusicPlayback);
+    connect(ui->buttonQuickBmStop, &QToolButton::clicked, this, &MainWindow::buttonBmStopClicked);
+    connect(ui->buttonQuickBmNext, &QToolButton::clicked, this, &MainWindow::buttonBmNextClicked);
+    connect(ui->buttonQuickBmCrossfade, &QToolButton::clicked, this, &MainWindow::buttonBmCrossfadeClicked);
+
+    ui->sliderQuickBmVolume->setValue(ui->sliderBmVolume->value());
+    connect(ui->sliderQuickBmVolume, &QSlider::valueChanged, ui->sliderBmVolume, &QSlider::setValue);
+    connect(ui->sliderBmVolume, &QSlider::valueChanged, ui->sliderQuickBmVolume, &QSlider::setValue);
+    ui->checkBoxQuickBmBreak->setChecked(ui->checkBoxBmBreak->isChecked());
+    connect(ui->checkBoxQuickBmBreak, &QCheckBox::toggled, ui->checkBoxBmBreak, &QCheckBox::setChecked);
+    connect(ui->checkBoxBmBreak, &QCheckBox::toggled, ui->checkBoxQuickBmBreak, &QCheckBox::setChecked);
+
+    connect(&m_tableModelPlaylistSongs, &QAbstractItemModel::modelReset,
+            this, &MainWindow::updateBreakMusicControls);
+    connect(&m_tableModelPlaylistSongs, &QAbstractItemModel::rowsInserted,
+            this, &MainWindow::updateBreakMusicControls);
+    connect(&m_tableModelPlaylistSongs, &QAbstractItemModel::rowsRemoved,
+            this, &MainWindow::updateBreakMusicControls);
+    updateBreakMusicControls();
 }
 
 void MainWindow::rotationSelectionChanged()
@@ -1328,10 +1375,21 @@ bool MainWindow::discardKaraokeStart()
     m_curArtist.clear();
     m_curTitle.clear();
     m_curSinger.clear();
-    ui->labelArtist->setText("None");
-    ui->labelTitle->setText("None");
-    ui->labelSinger->setText("None");
+    setKaraokeNowPlaying(false);
     return true;
+}
+
+void MainWindow::setKaraokeNowPlaying(bool hasSong)
+{
+    const auto title = hasSong && m_curTitle.isEmpty()
+        ? QFileInfo(m_karaokeMediaPath).completeBaseName() : m_curTitle;
+    ui->labelTitle->setText(hasSong ? title : QString{});
+    ui->labelArtist->setText(hasSong ? m_curArtist : QString{});
+    ui->labelSinger->setText(hasSong ? m_curSinger : QString{});
+    ui->labelSingerHeader->setVisible(hasSong && !m_curSinger.isEmpty());
+    ui->nowPlayingTitleStack->setCurrentWidget(hasSong ? ui->labelTitle : ui->labelNowPlayingIdle);
+    ui->labelTitle->restartScroll();
+    ui->labelArtist->restartScroll();
 }
 
 void MainWindow::requestKaraokePlayback(KaraokePlaybackRequest request, InterruptionWarning warning)
@@ -1445,9 +1503,7 @@ bool MainWindow::prepareKaraokeSelection(KaraokePlaybackRequest &request)
     m_curSinger = singer.name;
     m_curArtist = song.artist;
     m_curTitle = song.title;
-    ui->labelSinger->setText(m_curSinger);
-    ui->labelArtist->setText(m_curArtist);
-    ui->labelTitle->setText(m_curTitle);
+    setKaraokeNowPlaying(true);
     m_mediaBackendKar.setPitchShift(song.keyChange);
     return true;
 }
@@ -1690,11 +1746,8 @@ void MainWindow::stopKaraokePlayback()
 {
     const bool wasPreparing = bool(m_mediaPreparationCancelled);
     cancelKaraokePlayback();
-    if (wasPreparing || !m_karaokePlaybackActive) {
-        ui->labelArtist->setText("None");
-        ui->labelTitle->setText("None");
-        ui->labelSinger->setText("None");
-    }
+    if (wasPreparing || !m_karaokePlaybackActive)
+        setKaraokeNowPlaying(false);
     m_kAASkip = true;
     m_timerKaraokeAA.stop();
     updateAutoplayStatus();
@@ -1903,7 +1956,7 @@ void MainWindow::actionSettingsTriggered() {
     connect(settingsDialog, &DlgSettings::audioUseFaderChangedBm, &m_mediaBackendBm, &MediaBackend::setUseFader);
     connect(settingsDialog, &DlgSettings::breakMusicCrossfadeChanged, this, [this](double seconds) {
         m_mediaBackendBm.setBreakMusicCrossfadeSeconds(seconds);
-        updateBmCrossfadeButton();
+        updateBreakMusicControls();
     });
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_itemDelegatePlSongs, &ItemDelegatePlaylistSongs::resizeIconsForFont);
     connect(settingsDialog, &DlgSettings::applicationFontChanged, &m_qDelegate, &ItemDelegateQueueSongs::resizeIconsForFont);
@@ -2063,9 +2116,7 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
             return;
         m_karaokePlaybackActive = false;
         m_logger->info("{} KAudio entered StoppedState", m_loggingPrefix);
-        ui->labelArtist->setText("None");
-        ui->labelTitle->setText("None");
-        ui->labelSinger->setText("None");
+        setKaraokeNowPlaying(false);
         ui->labelElapsedTime->setText("0:00");
         ui->labelRemainTime->setText("0:00");
         ui->labelTotalTime->setText("0:00");
@@ -2174,14 +2225,18 @@ void MainWindow::hasActiveVideoChanged() {
     if (m_bmHasActiveVideo && !m_kHasActiveVideo) {
         cdgWindow->getVideoDisplay()->hide();
         cdgWindow->getVideoDisplayBm()->show();
-        ui->videoPreview->hide();
-        ui->videoPreviewBm->show();
     } else {
         cdgWindow->getVideoDisplay()->show();
         cdgWindow->getVideoDisplayBm()->hide();
-        ui->videoPreview->show();
-        ui->videoPreviewBm->hide();
     }
+    updateMainWindowVideoPreview(m_settings.showMainWindowVideo());
+}
+
+void MainWindow::updateMainWindowVideoPreview(bool visible)
+{
+    const bool showBreakMusic = m_bmHasActiveVideo && !m_kHasActiveVideo;
+    ui->videoPreview->setVisible(visible && !showBreakMusic);
+    ui->videoPreviewBm->setVisible(visible && showBreakMusic);
 }
 
 void MainWindow::rotationDataChanged() {
@@ -2229,12 +2284,13 @@ void MainWindow::rotationDataChanged() {
         tickerText.replace("%cs", cs);
         tickerText.replace("%ns", ns);
         tickerText.replace("%rc", QString::number(m_rotModel.singerCount()));
-        if (ui->labelArtist->text() == "None" && ui->labelTitle->text() == "None")
-            tickerText.replace("%curSong", "None");
-        else
-            tickerText.replace("%curSong", ui->labelArtist->text() + " - " + ui->labelTitle->text());
-        tickerText.replace("%m_curArtist", ui->labelArtist->text());
-        tickerText.replace("%m_curTitle", ui->labelTitle->text());
+        const bool hasSong = ui->nowPlayingTitleStack->currentWidget() == ui->labelTitle;
+        const auto noSong = QStringLiteral("None");
+        const auto &artist = hasSong ? m_curArtist : noSong;
+        const auto &title = hasSong ? m_curTitle : noSong;
+        tickerText.replace("%curSong", hasSong ? artist + " - " + title : noSong);
+        tickerText.replace("%m_curArtist", artist);
+        tickerText.replace("%m_curTitle", title);
         tickerText.replace("%m_curSinger", cs);
         tickerText.replace("%nextSinger", ns);
 
@@ -2821,7 +2877,7 @@ void MainWindow::bmDbCleared() {
 }
 
 void MainWindow::bmMediaStateChanged(const MediaBackend::State &newState) {
-    updateBmCrossfadeButton();
+    updateBreakMusicControls();
     static MediaBackend::State lastState = MediaBackend::StoppedState;
     if (newState == lastState)
         return;
@@ -2852,9 +2908,11 @@ void MainWindow::bmMediaStateChanged(const MediaBackend::State &newState) {
             break;
         }
         case MediaBackend::PlayingState: {
-            auto plSong = m_tableModelPlaylistSongs.getCurrentSong();
-            if (plSong.has_value())
-                ui->labelBmPlaying->setText(plSong->get().artist + " - " + plSong->get().title);
+            if (const auto current = m_tableModelPlaylistSongs.getCurrentSong()) {
+                const auto &song = current->get();
+                const auto &title = song.title.isEmpty() ? song.filename : song.title;
+                setBmPlayingTitle(song.artist.isEmpty() ? title : song.artist + " - " + title);
+            }
             auto plNextSong = m_tableModelPlaylistSongs.getNextPlSong();
             if (!ui->checkBoxBmBreak->isChecked() && plNextSong.has_value())
                 ui->labelBmNext->setText(plNextSong->get().artist + " - " + plNextSong->get().title);
@@ -2945,10 +3003,28 @@ void MainWindow::buttonBmStopClicked() {
 
 void MainWindow::buttonBmNextClicked() {
     const auto next = m_tableModelPlaylistSongs.getNextPlSong();
-    if (!next || m_shuttingDown)
+    if (next && !m_shuttingDown)
+        playBmPlaylistSong(next->get());
+}
+
+void MainWindow::toggleBreakMusicPlayback()
+{
+    if (m_shuttingDown)
         return;
-    // Copy before loading: backend signals may refresh the playlist.
-    const auto song = next->get();
+    const auto state = m_mediaBackendBm.state();
+    if (state == MediaBackend::PlayingState || state == MediaBackend::PausedState) {
+        buttonBmPauseClicked(state == MediaBackend::PlayingState);
+        return;
+    }
+    if (const auto current = m_tableModelPlaylistSongs.getCurrentSong())
+        playBmPlaylistSong(current->get());
+    else
+        buttonBmNextClicked();
+}
+
+void MainWindow::playBmPlaylistSong(PlaylistSong song)
+{
+    // Keep a copy across backend signals that can refresh the playlist.
     m_mediaBackendBm.setMedia(song.path);
     m_tableModelPlaylistSongs.setCurrentPosition(m_tableModelPlaylistSongs.getSongPositionById(song.id));
     ui->buttonBmPause->setChecked(false);
@@ -2963,9 +3039,29 @@ void MainWindow::buttonBmCrossfadeClicked() {
         startNextBmCrossfade(durationMs);
 }
 
-void MainWindow::updateBmCrossfadeButton() {
-    ui->buttonBmCrossfade->setEnabled(!m_shuttingDown && m_mediaBackendBm.state() == MediaBackend::PlayingState &&
-                                    qRound64(m_settings.breakMusicCrossfadeSeconds() * 1000) > 0);
+void MainWindow::updateBreakMusicControls()
+{
+    const auto state = m_mediaBackendBm.state();
+    const bool playing = state == MediaBackend::PlayingState;
+    const bool paused = state == MediaBackend::PausedState;
+    const bool active = !m_shuttingDown && (playing || paused);
+    const bool hasPlaylistSongs = !m_shuttingDown && m_tableModelPlaylistSongs.rowCount() > 0;
+    const bool canCrossfade = !m_shuttingDown && playing &&
+                              qRound64(m_settings.breakMusicCrossfadeSeconds() * 1000) > 0;
+
+    ui->buttonBmPause->setChecked(paused);
+    ui->buttonBmCrossfade->setEnabled(canCrossfade);
+    ui->buttonQuickBmPlayPause->setEnabled(active || hasPlaylistSongs);
+    const auto playPauseIcon = playing ? QStringLiteral("media-playback-pause.svg")
+                                       : QStringLiteral("media-playback-start.svg");
+    ui->buttonQuickBmPlayPause->setIcon(QIcon(breakMusicIconDirectory(*ui->buttonQuickBmPlayPause) + playPauseIcon));
+    const auto playPauseText = playing ? tr("Pause Break Music")
+                                      : paused ? tr("Resume Break Music") : tr("Play Break Music");
+    ui->buttonQuickBmPlayPause->setToolTip(playPauseText);
+    ui->buttonQuickBmPlayPause->setAccessibleName(playPauseText);
+    ui->buttonQuickBmStop->setEnabled(active);
+    ui->buttonQuickBmNext->setEnabled(hasPlaylistSongs);
+    ui->buttonQuickBmCrossfade->setEnabled(canCrossfade && hasPlaylistSongs);
 }
 
 void MainWindow::startNextBmCrossfade(qint64 durationMs) {
@@ -3498,16 +3594,17 @@ void MainWindow::appFontChanged(const QFont &font) {
     smallerFont.setPointSize(font.pointSize() - 2);
     auto smallerFontBold = smallerFont;
     smallerFontBold.setBold(true);
+    auto titleFont = font;
+    titleFont.setWeight(QFont::DemiBold);
     ui->labelTotal->setFont(smallerFont);
     ui->labelTotalTime->setFont(smallerFont);
     ui->labelElapsed->setFont(smallerFont);
     ui->labelElapsedTime->setFont(smallerFont);
     ui->labelRemain->setFont(smallerFont);
     ui->labelRemainTime->setFont(smallerFont);
-    ui->labelArtistHeader->setFont(smallerFontBold);
+    ui->labelNowPlayingIdle->setFont(smallerFont);
     ui->labelArtist->setFont(smallerFont);
-    ui->labelTitleHeader->setFont(smallerFontBold);
-    ui->labelTitle->setFont(smallerFont);
+    ui->labelTitle->setFont(titleFont);
     ui->labelSingerHeader->setFont(smallerFontBold);
     ui->labelSinger->setFont(smallerFont);
 
@@ -3531,9 +3628,6 @@ void MainWindow::appFontChanged(const QFont &font) {
     ui->buttonBmNext->setIconSize(mcbSize);
     ui->buttonBmCrossfade->setIconSize(mcbSize);
     ui->buttonBmPause->setIconSize(mcbSize);
-    ui->buttonBmStop->setIcon(style()->standardIcon(QStyle::SP_MediaStop));
-    ui->buttonBmNext->setIcon(style()->standardIcon(QStyle::SP_MediaSkipForward));
-    ui->buttonBmPause->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
     autosizeViews();
 }
 
@@ -4213,7 +4307,7 @@ void MainWindow::actionSoundClipsTriggered(const bool &checked) {
 }
 
 void MainWindow::actionNowPlayingTriggered(const bool &checked) {
-    ui->groupBoxNowPlaying->setVisible(checked);
+    ui->nowPlayingCaption->setVisible(checked);
     m_settings.setShowMainWindowNowPlaying(checked);
 }
 
@@ -4618,8 +4712,14 @@ void MainWindow::tableViewBmDbClicked([[maybe_unused]]const QModelIndex &index) 
 #endif
 }
 
+void MainWindow::setBmPlayingTitle(const QString &title)
+{
+    ui->labelBmPlaying->setText(title);
+    ui->labelQuickBmPlaying->setText(title);
+}
+
 void MainWindow::resetBmLabels() {
-    ui->labelBmPlaying->setText("None");
+    setBmPlayingTitle(tr("None"));
     ui->labelBmNext->setText("None");
     ui->labelBmDuration->setText("00:00");
     ui->labelBmRemaining->setText("00:00");

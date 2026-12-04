@@ -1338,6 +1338,70 @@ QPushButton:default {
                  </layout>
                 </item>
                 <item>
+                 <widget class="QWidget" name="nowPlayingCaption">
+                  <property name="sizePolicy">
+                   <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+                    <horstretch>0</horstretch>
+                    <verstretch>0</verstretch>
+                   </sizepolicy>
+                  </property>
+                  <property name="accessibleName">
+                   <string>Now Playing</string>
+                  </property>
+                  <layout class="QVBoxLayout" name="nowPlayingCaptionLayout">
+                   <property name="spacing">
+                    <number>3</number>
+                   </property>
+                   <property name="leftMargin">
+                    <number>7</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>3</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>7</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>3</number>
+                   </property>
+                   <item>
+                    <layout class="QStackedLayout" name="nowPlayingTitleStack">
+                     <item>
+                      <widget class="OverflowLabel" name="labelNowPlayingIdle">
+                       <property name="text">
+                        <string>No karaoke song playing</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="OverflowLabel" name="labelTitle"/>
+                     </item>
+                    </layout>
+                   </item>
+                   <item>
+                    <widget class="OverflowLabel" name="labelArtist"/>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="nowPlayingSingerLayout" stretch="0,1">
+                     <property name="spacing">
+                      <number>4</number>
+                     </property>
+                     <item>
+                      <widget class="QLabel" name="labelSingerHeader">
+                       <property name="text">
+                        <string>Singer:</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="OverflowLabel" name="labelSinger"/>
+                     </item>
+                    </layout>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
                  <layout class="QHBoxLayout" name="hlProgress">
                   <property name="leftMargin">
                    <number>4</number>
@@ -1892,6 +1956,198 @@ QPushButton:default {
                  </layout>
                 </item>
                 <item>
+                 <layout class="QHBoxLayout" name="playbackPanelToggleLayout">
+                  <property name="spacing">
+                   <number>4</number>
+                  </property>
+                  <item>
+                   <widget class="QToolButton" name="buttonEqualizer">
+                    <property name="toolTip">
+                     <string>Show or hide the equalizer</string>
+                    </property>
+                    <property name="accessibleName">
+                     <string>Equalizer controls</string>
+                    </property>
+                    <property name="text">
+                     <string>EQ</string>
+                    </property>
+                    <property name="checkable">
+                     <bool>true</bool>
+                    </property>
+                    <property name="toolButtonStyle">
+                     <enum>Qt::ToolButtonTextBesideIcon</enum>
+                    </property>
+                    <property name="arrowType">
+                     <enum>Qt::RightArrow</enum>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QToolButton" name="buttonBreakMusicPanel">
+                    <property name="toolTip">
+                     <string>Show or hide Break Music controls</string>
+                    </property>
+                    <property name="accessibleName">
+                     <string>Break Music controls</string>
+                    </property>
+                    <property name="text">
+                     <string>Break Music</string>
+                    </property>
+                    <property name="checkable">
+                     <bool>true</bool>
+                    </property>
+                    <property name="toolButtonStyle">
+                     <enum>Qt::ToolButtonTextBesideIcon</enum>
+                    </property>
+                    <property name="arrowType">
+                     <enum>Qt::RightArrow</enum>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <spacer name="playbackPanelToggleSpacer">
+                    <property name="orientation">
+                     <enum>Qt::Horizontal</enum>
+                    </property>
+                    <property name="sizeHint" stdset="0">
+                     <size>
+                      <width>0</width>
+                      <height>0</height>
+                     </size>
+                    </property>
+                   </spacer>
+                  </item>
+                 </layout>
+                </item>
+                <item>
+                 <widget class="QTabWidget" name="breakMusicQuickPanel">
+                  <property name="sizePolicy">
+                   <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+                    <horstretch>0</horstretch>
+                    <verstretch>0</verstretch>
+                   </sizepolicy>
+                  </property>
+                  <property name="tabBarAutoHide">
+                   <bool>true</bool>
+                  </property>
+                  <widget class="QWidget" name="breakMusicQuickPage">
+                   <property name="autoFillBackground">
+                    <bool>true</bool>
+                   </property>
+                   <attribute name="title">
+                    <string>Break Music</string>
+                   </attribute>
+                   <layout class="QVBoxLayout" name="breakMusicQuickLayout">
+                    <property name="spacing">
+                     <number>6</number>
+                    </property>
+                    <property name="leftMargin">
+                     <number>7</number>
+                    </property>
+                    <property name="topMargin">
+                     <number>6</number>
+                    </property>
+                    <property name="rightMargin">
+                     <number>7</number>
+                    </property>
+                    <property name="bottomMargin">
+                     <number>6</number>
+                    </property>
+                    <item>
+                     <widget class="OverflowLabel" name="labelQuickBmPlaying">
+                      <property name="text">
+                       <string>None</string>
+                      </property>
+                     </widget>
+                    </item>
+                    <item>
+                     <layout class="QHBoxLayout" name="breakMusicQuickTransportLayout">
+                      <property name="spacing">
+                       <number>4</number>
+                      </property>
+                      <item>
+                       <widget class="QToolButton" name="buttonQuickBmPlayPause">
+                        <property name="toolTip">
+                         <string>Play Break Music</string>
+                        </property>
+                        <property name="accessibleName">
+                         <string>Play Break Music</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QToolButton" name="buttonQuickBmStop">
+                        <property name="toolTip">
+                         <string>Stop Break Music</string>
+                        </property>
+                        <property name="accessibleName">
+                         <string>Stop Break Music</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QToolButton" name="buttonQuickBmNext">
+                        <property name="toolTip">
+                         <string>Skip to the next Break Music song</string>
+                        </property>
+                        <property name="accessibleName">
+                         <string>Skip to next song</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QToolButton" name="buttonQuickBmCrossfade">
+                        <property name="toolTip">
+                         <string>Crossfade to the next song now using the configured crossfade duration</string>
+                        </property>
+                        <property name="accessibleName">
+                         <string>Crossfade to next song</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QLabel" name="labelQuickBmVolume">
+                        <property name="text">
+                         <string>Volume</string>
+                        </property>
+                        <property name="buddy">
+                         <cstring>sliderQuickBmVolume</cstring>
+                        </property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QSlider" name="sliderQuickBmVolume">
+                        <property name="toolTip">
+                         <string>Break Music volume</string>
+                        </property>
+                        <property name="accessibleName">
+                         <string>Break Music volume</string>
+                        </property>
+                        <property name="maximum">
+                         <number>100</number>
+                        </property>
+                        <property name="orientation">
+                         <enum>Qt::Horizontal</enum>
+                        </property>
+                       </widget>
+                      </item>
+                     </layout>
+                    </item>
+                    <item>
+                     <widget class="QCheckBox" name="checkBoxQuickBmBreak">
+                      <property name="toolTip">
+                       <string>Stop playlist after the current song finishes</string>
+                      </property>
+                      <property name="text">
+                       <string>Stop after this song</string>
+                      </property>
+                     </widget>
+                    </item>
+                   </layout>
+                  </widget>
+                 </widget>
+                </item>
+                <item>
                  <widget class="QWidget" name="widgetMplxControls" native="true">
                   <layout class="QHBoxLayout" name="horizontalLayoutMplx">
                    <property name="spacing">
@@ -2020,124 +2276,6 @@ QPushButton:default {
                    </item>
                   </layout>
                  </widget>
-                </item>
-               </layout>
-              </widget>
-             </item>
-             <item>
-              <widget class="QGroupBox" name="groupBoxNowPlaying">
-               <property name="title">
-                <string>Now Playing</string>
-               </property>
-               <layout class="QVBoxLayout" name="verticalLayout_22">
-                <property name="spacing">
-                 <number>4</number>
-                </property>
-                <property name="topMargin">
-                 <number>1</number>
-                </property>
-                <property name="bottomMargin">
-                 <number>1</number>
-                </property>
-                <item>
-                 <layout class="QFormLayout" name="formLayout">
-                  <property name="rowWrapPolicy">
-                   <enum>QFormLayout::WrapLongRows</enum>
-                  </property>
-                  <property name="labelAlignment">
-                   <set>Qt::AlignRight|Qt::AlignTop|Qt::AlignTrailing</set>
-                  </property>
-                  <item row="0" column="0">
-                   <widget class="QLabel" name="labelTitleHeader">
-                    <property name="text">
-                     <string>Title:</string>
-                    </property>
-                    <property name="alignment">
-                     <set>Qt::AlignRight|Qt::AlignTop|Qt::AlignTrailing</set>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="1">
-                   <widget class="QLabel" name="labelTitle">
-                    <property name="sizePolicy">
-                     <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
-                      <horstretch>0</horstretch>
-                      <verstretch>0</verstretch>
-                     </sizepolicy>
-                    </property>
-                    <property name="text">
-                     <string>None</string>
-                    </property>
-                    <property name="wordWrap">
-                     <bool>true</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="0">
-                   <widget class="QLabel" name="labelArtistHeader">
-                    <property name="sizePolicy">
-                     <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
-                      <horstretch>0</horstretch>
-                      <verstretch>0</verstretch>
-                     </sizepolicy>
-                    </property>
-                    <property name="text">
-                     <string>Artist:</string>
-                    </property>
-                    <property name="alignment">
-                     <set>Qt::AlignRight|Qt::AlignTop|Qt::AlignTrailing</set>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="1">
-                   <widget class="QLabel" name="labelArtist">
-                    <property name="sizePolicy">
-                     <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
-                      <horstretch>0</horstretch>
-                      <verstretch>0</verstretch>
-                     </sizepolicy>
-                    </property>
-                    <property name="text">
-                     <string>None</string>
-                    </property>
-                    <property name="wordWrap">
-                     <bool>true</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="0">
-                   <widget class="QLabel" name="labelSingerHeader">
-                    <property name="sizePolicy">
-                     <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
-                      <horstretch>0</horstretch>
-                      <verstretch>0</verstretch>
-                     </sizepolicy>
-                    </property>
-                    <property name="text">
-                     <string>Singer:</string>
-                    </property>
-                    <property name="alignment">
-                     <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="1">
-                   <widget class="QLabel" name="labelSinger">
-                    <property name="sizePolicy">
-                     <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
-                      <horstretch>0</horstretch>
-                      <verstretch>0</verstretch>
-                     </sizepolicy>
-                    </property>
-                    <property name="text">
-                     <string>None</string>
-                    </property>
-                    <property name="wordWrap">
-                     <bool>true</bool>
-                    </property>
-                   </widget>
-                  </item>
-                 </layout>
                 </item>
                </layout>
               </widget>
@@ -3828,6 +3966,11 @@ QPushButton:default {
    <class>VolSlider</class>
    <extends>QSlider</extends>
    <header location="global">volslider.h</header>
+  </customwidget>
+  <customwidget>
+   <class>OverflowLabel</class>
+   <extends>QLabel</extends>
+   <header>overflowlabel.h</header>
   </customwidget>
  </customwidgets>
  <resources>

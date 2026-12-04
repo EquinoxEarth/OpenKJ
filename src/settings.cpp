@@ -1616,6 +1616,11 @@ void Settings::setEqPanelExpanded(bool expanded)
     settings->setValue("eqPanelExpanded", expanded);
 }
 
+void Settings::setBreakMusicPanelExpanded(bool expanded)
+{
+    settings->setValue("breakMusicPanelExpanded", expanded);
+}
+
 void Settings::setEqKBypass(bool bypass)
 {
     settings->setValue("eqKBypass", bypass);
@@ -1922,6 +1927,11 @@ int Settings::bookCreatorPageSize()
 bool Settings::eqPanelExpanded()
 {
     return settings->value("eqPanelExpanded", false).toBool();
+}
+
+bool Settings::breakMusicPanelExpanded()
+{
+    return settings->value("breakMusicPanelExpanded", false).toBool();
 }
 
 bool Settings::eqKBypass()

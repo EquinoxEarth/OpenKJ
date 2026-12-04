@@ -18,12 +18,16 @@ DlgEq::DlgEq(QWidget *parent) :
     ui->setupUi(this);
     auto *tabs = new QTabWidget(this);
     tabs->setObjectName("equalizerTabs");
-    ui->horizontalLayout_24->removeWidget(ui->groupBox_4);
-    ui->horizontalLayout_24->removeWidget(ui->groupBox_5);
-    ui->groupBox_4->setTitle(QString());
-    ui->groupBox_5->setTitle(QString());
-    tabs->addTab(ui->groupBox_4, tr("Karaoke"));
-    tabs->addTab(ui->groupBox_5, tr("Break Music"));
+    ui->horizontalLayout_24->removeWidget(ui->karaokePage);
+    ui->horizontalLayout_24->removeWidget(ui->breakMusicPage);
+    for (auto *page : {ui->karaokePage, ui->breakMusicPage}) {
+        // Keep the old group box inset while using the same fill as Break Music.
+        page->layout()->setContentsMargins(12, 14, 12, 12);
+        page->setBackgroundRole(QPalette::AlternateBase);
+        page->setAutoFillBackground(true);
+    }
+    tabs->addTab(ui->karaokePage, tr("Karaoke"));
+    tabs->addTab(ui->breakMusicPage, tr("Break Music"));
     ui->verticalLayout->removeItem(ui->horizontalLayout_24);
     while (auto *item = ui->horizontalLayout_24->takeAt(0))
         delete item;

@@ -17,10 +17,7 @@
    <item>
     <layout class="QHBoxLayout" name="horizontalLayout_24">
      <item>
-      <widget class="QGroupBox" name="groupBox_4">
-       <property name="title">
-        <string>Karaoke EQ</string>
-       </property>
+      <widget class="QWidget" name="karaokePage">
        <layout class="QVBoxLayout" name="verticalLayout_11">
         <item>
          <layout class="QHBoxLayout" name="horizontalLayout_19">
@@ -747,10 +744,7 @@
       </widget>
      </item>
      <item>
-      <widget class="QGroupBox" name="groupBox_5">
-       <property name="title">
-        <string>Break Music EQ</string>
-       </property>
+      <widget class="QWidget" name="breakMusicPage">
        <layout class="QVBoxLayout" name="verticalLayout_23">
         <item>
          <layout class="QHBoxLayout" name="horizontalLayout_23">

@@ -127,6 +127,8 @@ set(SOURCE_FILES
         src/mainwindow.cpp
         src/nightendtimecontrol.cpp
         src/nightendtimecontrol.h
+        src/overflowlabel.cpp
+        src/overflowlabel.h
         src/dbupdater.cpp
         src/directorymonitor.cpp
         src/directorylisting.h

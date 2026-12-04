@@ -304,6 +304,7 @@ public:
     int bookCreatorCols();
     int bookCreatorPageSize();
     bool eqPanelExpanded();
+    bool breakMusicPanelExpanded();
     bool eqKBypass();
     int getEqKLevel(int band);
     bool eqBBypass();
@@ -425,6 +426,7 @@ public slots:
     void setBookCreatorMarginTop(double margin);
     void setBookCreatorMarginBtm(double margin);
     void setEqPanelExpanded(bool expanded);
+    void setBreakMusicPanelExpanded(bool expanded);
     void setEqKBypass(bool bypass);
     void setEqKLevel(int band, int level);
     void setEqBBypass(bool bypass);

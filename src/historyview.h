@@ -39,25 +39,40 @@ inline void sizeHistoryColumns(QTableView *table)
 inline void connectHistorySearch(CustomLineEdit *search, QPushButton *clearButton, QTableView *table,
                                  TableModelHistorySongs *model, Settings *settings)
 {
+    const bool inlineClear = !clearButton;
+    if (inlineClear)
+        search->setClearButtonEnabled(true);
     const auto applySearch = [search, table = QPointer(table), model = QPointer(model)] {
         if (model)
             model->search(search->text());
         if (table)
             table->scrollToTop();
     };
-    QObject::connect(search, &QLineEdit::textChanged, search, [settings = QPointer(settings), applySearch] {
-        if (settings && settings->progressiveSearchEnabled())
+    // With the inline control, programmatic clears update the icon without
+    // filtering the previous singer as the view switches histories.
+    const auto searchChange = inlineClear ? &QLineEdit::textEdited : &QLineEdit::textChanged;
+    QObject::connect(search, searchChange, search, [search, settings = QPointer(settings), applySearch, inlineClear](const QString &text) {
+        if (inlineClear && text.isEmpty()) {
             applySearch();
+            search->setFocus();
+        } else if (settings && settings->progressiveSearchEnabled()) {
+            applySearch();
+        }
     });
     QObject::connect(search, &QLineEdit::returnPressed, search, applySearch);
 
-    const auto clearSearch = [search, applySearch] {
-        const QSignalBlocker blocker(search);
-        search->clear();
+    const auto clearSearch = [search, applySearch, inlineClear] {
+        if (inlineClear) {
+            search->clear();
+        } else {
+            const QSignalBlocker blocker(search);
+            search->clear();
+        }
         applySearch();
         search->setFocus();
     };
-    QObject::connect(clearButton, &QPushButton::clicked, search, clearSearch);
+    if (clearButton)
+        QObject::connect(clearButton, &QPushButton::clicked, search, clearSearch);
     QObject::connect(search, &CustomLineEdit::escapePressed, search, clearSearch);
 }
 }

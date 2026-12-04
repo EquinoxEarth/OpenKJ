@@ -102,8 +102,6 @@ void MainWindow::updateIcons() {
     m_libraryTab->setCompanyPriorityIcons(ui->btnRotTop->icon(), ui->btnRotUp->icon(), ui->btnRotDown->icon(),
                                         QIcon(thm + "actions/22/view-refresh.svg"));
     ui->pushButton->setIcon(QIcon(thm + "actions/22/edit-find.svg"));
-    ui->buttonClearSearch->setIcon(QIcon(thm + "actions/22/edit-clear.svg"));
-    ui->buttonClearHistorySearch->setIcon(QIcon(thm + "actions/22/edit-clear.svg"));
     ui->buttonClearQueue->setIcon(QIcon(thm + "actions/22/edit-clear-all.svg"));
     ui->btnQTop->setIcon(QIcon(thm + "actions/22/go-top.svg"));
     ui->btnQUp->setIcon(QIcon(thm + "actions/22/go-up.svg"));
@@ -952,7 +950,6 @@ void MainWindow::setupConnections() {
     connect(&m_dlgRegularSingers, &DlgRegularSingers::rotationSingerRenamed, this,
             [this](int singerId, const QString &name) {
         if (m_qModel.getSingerId() == singerId) {
-            const QSignalBlocker block(ui->lineEditHistorySearch);
             ui->lineEditHistorySearch->clear();
             m_historySongsModel.loadSinger(name);
         }
@@ -1017,11 +1014,12 @@ void MainWindow::setupConnections() {
     connect(ui->actionRegulars, &QAction::triggered, &m_dlgRegularSingers, &DlgRegularSingers::showNormal);
     connect(ui->actionIncoming_Requests, &QAction::triggered, requestsDialog.get(), &DlgRequests::show);
     connect(ui->pushButton, &QPushButton::clicked, this, &MainWindow::search);
-    connect(ui->buttonClearSearch, &QPushButton::clicked, this, [this] {
-        ui->lineEdit->clear();
-        if (!m_settings.progressiveSearchEnabled())
-            search();
-        ui->lineEdit->setFocus();
+    connect(ui->lineEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
+        if (text.isEmpty()) {
+            if (!m_settings.progressiveSearchEnabled())
+                search();
+            ui->lineEdit->setFocus();
+        }
     });
     connect(ui->buttonClearRotation, &QPushButton::clicked, this, &MainWindow::clearRotation);
     connect(ui->buttonClearQueue, &QPushButton::clicked, this, &MainWindow::clearSingerQueue);
@@ -1138,7 +1136,7 @@ void MainWindow::setupConnections() {
     connect(ui->btnToggleCdgWindow, &QPushButton::toggled, cdgWindow.get(), &DlgCdg::setVisible);
     connect(ui->tableViewBmPlaylist, &QTableView::customContextMenuRequested, this,
             &MainWindow::tableViewBmPlaylistContextMenu);
-    okj::connectHistorySearch(ui->lineEditHistorySearch, ui->buttonClearHistorySearch, ui->tableViewHistory,
+    okj::connectHistorySearch(ui->lineEditHistorySearch, nullptr, ui->tableViewHistory,
                               &m_historySongsModel, &m_settings);
     connect(ui->pushButtonHistoryPlay, &QPushButton::clicked, this, &MainWindow::buttonHistoryPlayClicked);
     connect(ui->pushButtonHistoryToQueue, &QPushButton::clicked, this, &MainWindow::buttonHistoryToQueueClicked);
@@ -1187,7 +1185,6 @@ void MainWindow::rotationSelectionChanged()
     if (m_qModel.getSingerId() != singer.id)
         m_qModel.loadSinger(singer.id);
     if (singer.name != m_historySongsModel.currentSingerName()) {
-        const QSignalBlocker block(ui->lineEditHistorySearch);
         ui->lineEditHistorySearch->clear();
         m_historySongsModel.loadSinger(singer.name);
     }
@@ -3328,7 +3325,7 @@ void MainWindow::lineEditSearchTextChanged(const QString &arg1) {
         return;
     ui->tableViewDB->scrollToTop();
     static QString lastVal;
-    if (arg1.trimmed() != lastVal) {
+    if (arg1.isEmpty() || arg1.trimmed() != lastVal) {
         m_karaokeSongsModel.search(arg1);
         lastVal = arg1.trimmed();
     }

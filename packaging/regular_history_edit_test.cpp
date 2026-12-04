@@ -1,6 +1,7 @@
 #include "databaseschema.h"
 #include "dlgregularhistory.h"
 #include "dlgregularsingers.h"
+#include "historyview.h"
 #include "regularvenuetags.h"
 
 #include <QAbstractButton>
@@ -25,6 +26,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
 #include <spdlog/sinks/null_sink.h>
 #include <stdexcept>
 
@@ -219,6 +222,64 @@ private slots:
 
         history->close();
         QTRY_VERIFY(history.isNull());
+    }
+
+    void inlineHistoryClearRestoresResultsInBothSearchModes()
+    {
+        queryValue("UPDATE historySongs SET title='Thunder' WHERE historySinger=11");
+        queryValue("INSERT INTO historySongs (historySinger, filepath, title) VALUES (11, '/zebra.zip', 'Zebra')");
+
+        Settings settings;
+        const auto restoreSearch = qScopeGuard([&settings, previous = settings.progressiveSearchEnabled()] {
+            settings.setProgressiveSearchEnabled(previous);
+        });
+        TableModelKaraokeSongs library;
+        TableModelHistorySongs model(library);
+        model.loadSinger(QStringLiteral("Ada"));
+        QWidget window;
+        QVBoxLayout layout(&window);
+        CustomLineEdit search;
+        QTableView table;
+        layout.addWidget(&search);
+        layout.addWidget(&table);
+        okj::configureHistoryTable(&table, &model);
+        okj::connectHistorySearch(&search, nullptr, &table, &model, &settings);
+        QVERIFY(search.isClearButtonEnabled());
+        window.show();
+        search.setFocus();
+
+        auto *clear = search.findChild<QToolButton *>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(clear);
+        QVERIFY(!clear->isVisible());
+        QCOMPARE(model.rowCount({}), 2);
+
+        settings.setProgressiveSearchEnabled(true);
+        QTest::keyClicks(&search, "thunder");
+        QCOMPARE(model.rowCount({}), 1);
+        QTRY_VERIFY(clear->isVisible());
+        QTest::mouseClick(clear, Qt::LeftButton);
+        QVERIFY(search.text().isEmpty());
+        QCOMPARE(model.rowCount({}), 2);
+        QTRY_VERIFY(!clear->isVisible());
+
+        settings.setProgressiveSearchEnabled(false);
+        QTest::keyClicks(&search, "zebra");
+        QCOMPARE(model.rowCount({}), 2);
+        QTest::keyClick(&search, Qt::Key_Return);
+        QCOMPARE(model.rowCount({}), 1);
+        QTRY_VERIFY(clear->isVisible());
+        QTest::mouseClick(clear, Qt::LeftButton);
+        QVERIFY(search.text().isEmpty());
+        QCOMPARE(model.rowCount({}), 2);
+
+        QTest::keyClicks(&search, "thunder");
+        QTest::keyClick(&search, Qt::Key_Return);
+        QCOMPARE(model.rowCount({}), 1);
+        QTRY_VERIFY(clear->isVisible());
+        QTest::keyClick(&search, Qt::Key_Escape);
+        QVERIFY(search.text().isEmpty());
+        QCOMPARE(model.rowCount({}), 2);
+        QTRY_VERIFY(!clear->isVisible());
     }
 
     void changedRecordAndFailedDeleteKeepTheHistory()

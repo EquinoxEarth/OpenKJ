@@ -2,6 +2,7 @@
 
 #include <QAbstractItemView>
 #include <QAbstractTableModel>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
 #include <QHeaderView>
@@ -33,6 +34,16 @@ using okj::analytics::SessionStatus;
 
 enum View { ActivityView, LifetimeView };
 enum Scope { SessionScope, DayScope };
+
+class ActivityTrackingCheckBox : public QCheckBox
+{
+public:
+    using QCheckBox::QCheckBox;
+
+protected:
+    // The Activity session is committed before the checkbox changes state.
+    void nextCheckState() override {}
+};
 
 QString dateLabel(const QDate &date)
 {
@@ -220,6 +231,7 @@ AnalyticsTab::AnalyticsTab(const QSqlDatabase &database, QWidget *parent)
     m_views->addTab(buildActivity(), tr("Activity"));
     m_views->addTab(buildLifetime(), tr("Lifetime Song Plays"));
     layout->addWidget(m_views);
+    loadTrackingState();
 
     m_refreshTimer = new QTimer(this);
     m_refreshTimer->setSingleShot(true);
@@ -371,10 +383,20 @@ QWidget *AnalyticsTab::buildActivity()
         m_gapTable->setVisible(expanded);
     });
 
+    auto *footer = new QHBoxLayout;
+    m_trackActivity = new ActivityTrackingCheckBox(tr("Track Activity"), page);
+    m_trackActivity->setObjectName(QStringLiteral("analyticsTrackActivity"));
+    m_trackActivity->setToolTip(tr("Track Session and Day activity. Lifetime song plays are always recorded."));
+    m_trackActivity->setAccessibleDescription(m_trackActivity->toolTip());
+    m_trackingStatus = plainLabel({}, page);
+    m_trackingStatus->setWordWrap(true);
+    footer->addWidget(m_trackActivity);
+    footer->addWidget(m_trackingStatus, 1);
     m_clearButton = new QPushButton(tr("Clear activity history…"), page);
     m_clearButton->setObjectName(QStringLiteral("analyticsClearActivity"));
     m_clearButton->setEnabled(false);
-    layout->addWidget(m_clearButton, 0, Qt::AlignRight);
+    footer->addWidget(m_clearButton);
+    layout->addLayout(footer);
 
     connect(m_scope, &QTabBar::currentChanged, this, [this](int) {
         updatePeriodPicker();
@@ -402,6 +424,7 @@ QWidget *AnalyticsTab::buildActivity()
         m_periodPicker->setFocus();
     });
     connect(m_singerTable, &QTableWidget::itemSelectionChanged, this, &AnalyticsTab::updateSingerSongs);
+    connect(m_trackActivity, &QCheckBox::clicked, this, &AnalyticsTab::toggleTracking);
     connect(m_clearButton, &QPushButton::clicked, this, &AnalyticsTab::clearActivity);
     return page;
 }
@@ -549,6 +572,9 @@ void AnalyticsTab::setPlayingQueueId(qint64 id)
 
 void AnalyticsTab::reloadPeriods()
 {
+    if (!m_trackActivity->isEnabled())
+        loadTrackingState();
+
     updateTypicalTurnout();
     m_periodError.clear();
     m_sessions = okj::analytics::sessions(m_database, {}, &m_periodError);
@@ -795,6 +821,73 @@ void AnalyticsTab::updateLifetimeStatus()
         message = tr("No songs match your search.");
     m_lifetimeStatus->setText(message);
     m_lifetimeStatus->setVisible(!message.isEmpty());
+}
+
+bool AnalyticsTab::trackingActive() const
+{
+    return m_trackingActive;
+}
+
+void AnalyticsTab::loadTrackingState()
+{
+    QString error;
+    const bool active = okj::analytics::trackingActive(m_database, &error);
+    if (error.isEmpty())
+        m_trackingActive = active;
+    updateTrackingControl(error);
+}
+
+void AnalyticsTab::updateTrackingControl(const QString &error)
+{
+    const bool loaded = error.isEmpty();
+    m_trackActivity->setChecked(m_trackingActive);
+    m_trackActivity->setEnabled(loaded);
+    if (!loaded)
+        m_trackingStatus->setText(tr("Tracking status unavailable"));
+    else if (m_trackingActive)
+        m_trackingStatus->setText(tr("Recording the current session."));
+    else
+        m_trackingStatus->setText(tr("Lifetime song plays continue."));
+    m_trackingStatus->setToolTip(error);
+}
+
+void AnalyticsTab::toggleTracking()
+{
+    QString error;
+    if (m_trackingActive) {
+        QMessageBox confirm(QMessageBox::Question, tr("Stop tracking activity"),
+                            tr("Keep or delete the current activity session?"), QMessageBox::Cancel, this);
+        confirm.setInformativeText(tr("Lifetime song plays are kept either way."));
+        auto *keep = confirm.addButton(tr("Keep Session"), QMessageBox::AcceptRole);
+        auto *discard = confirm.addButton(tr("Delete Session"), QMessageBox::DestructiveRole);
+        confirm.setDefaultButton(QMessageBox::Cancel);
+        confirm.setEscapeButton(QMessageBox::Cancel);
+        confirm.exec();
+        const auto *action = confirm.clickedButton();
+        if (action != keep && action != discard)
+            return;
+
+        error = okj::analytics::finishSession(m_database, QDateTime::currentDateTime(), action == discard);
+    } else {
+        error = okj::analytics::startSession(m_database, QDateTime::currentDateTime());
+    }
+
+    if (!error.isEmpty()) {
+        QMessageBox failed(QMessageBox::Warning, tr("Could not change tracking status"), error, QMessageBox::Ok, this);
+        failed.setTextFormat(Qt::PlainText);
+        failed.exec();
+        return;
+    }
+
+    m_trackingActive = !m_trackingActive;
+    updateTrackingControl();
+    if (m_trackingActive) {
+        const QSignalBlocker blocker(m_scope);
+        m_scope->setCurrentIndex(SessionScope);
+        m_sessionId = 0;
+    }
+    emit trackingActiveChanged(m_trackingActive);
+    reloadPeriods();
 }
 
 void AnalyticsTab::clearActivity()

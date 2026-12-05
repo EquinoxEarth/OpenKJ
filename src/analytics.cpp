@@ -5,6 +5,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
 #include <QStringList>
 #include <QTimeZone>
 #include <QVariant>
@@ -82,6 +83,18 @@ QString seedRegularLinks(QSqlQuery &query)
         "JOIN historySingers profile ON profile.name = rotation.name COLLATE BINARY WHERE rotation.regular"));
 }
 
+QString deleteSessions(QSqlQuery &query, const QString &filter)
+{
+    const auto sessionIds = QStringLiteral("SELECT id FROM analyticsSessions WHERE ") + filter;
+    const QStringList activityTables = {QStringLiteral("analyticsPlays"), QStringLiteral("analyticsQueueAdds"),
+                                       QStringLiteral("analyticsAttendance"), QStringLiteral("analyticsSessionDays")};
+    for (const auto &table : activityTables) {
+        if (!query.exec(QStringLiteral("DELETE FROM %1 WHERE sessionId IN (%2)").arg(table, sessionIds)))
+            return sqlError(query);
+    }
+    return execute(query, QStringLiteral("DELETE FROM analyticsSessions WHERE ") + filter);
+}
+
 QString invalidTime()
 {
     return QStringLiteral("Could not record Analytics with an invalid timestamp.");
@@ -120,6 +133,30 @@ TypicalTurnout typicalTurnout(QList<qint64> dailyCounts)
 QString ensureSchema(QSqlDatabase &database)
 {
     QSqlQuery query(database);
+    const bool hasVisibilityColumn = database.record(QStringLiteral("analyticsSessions")).contains(QStringLiteral("wasTracking"));
+    const bool hasPauseState = !database.record(QStringLiteral("analyticsTrackingState")).isEmpty();
+    if (hasVisibilityColumn || hasPauseState) {
+        const QStringList oldTriggers = {
+            QStringLiteral("analyticsAddSinger"),
+            QStringLiteral("analyticsLinkRegular"),
+            QStringLiteral("analyticsLinkSavedProfile"),
+            QStringLiteral("analyticsRenameSinger"),
+            QStringLiteral("analyticsAddQueueEntry")
+        };
+        for (const auto &name : oldTriggers) {
+            if (!query.exec(QStringLiteral("DROP TRIGGER IF EXISTS ") + name))
+                return sqlError(query);
+        }
+        if (hasVisibilityColumn) {
+            const auto error = deleteSessions(query, QStringLiteral("wasTracking = 0"));
+            if (!error.isEmpty())
+                return error;
+            if (!query.exec(QStringLiteral("ALTER TABLE analyticsSessions DROP COLUMN wasTracking")))
+                return sqlError(query);
+        }
+        if (hasPauseState && !query.exec(QStringLiteral("DROP TABLE analyticsTrackingState")))
+            return sqlError(query);
+    }
     const auto statements = {
         R"sql(
             CREATE TABLE IF NOT EXISTS analyticsSessions (
@@ -234,6 +271,7 @@ QString ensureSchema(QSqlDatabase &database)
         R"sql(
             CREATE TRIGGER IF NOT EXISTS analyticsRenameSinger AFTER UPDATE OF name ON rotationSingers
             WHEN OLD.name IS NOT NEW.name
+                AND EXISTS (SELECT 1 FROM analyticsSessions WHERE status = 0)
             BEGIN
                 UPDATE analyticsAttendance SET singerName = NEW.name
                     WHERE singerId = NEW.singerid
@@ -305,19 +343,37 @@ QString ensureSchema(QSqlDatabase &database)
     return {};
 }
 
+bool trackingActive(QSqlDatabase &database, QString *error)
+{
+    setError(error);
+    QSqlQuery query(database);
+    if (!query.exec(QStringLiteral("SELECT EXISTS (SELECT 1 FROM analyticsSessions WHERE status = 0)"))
+        || !query.next()) {
+        setError(error, sqlError(query));
+        return false;
+    }
+    return query.value(0).toBool();
+}
+
+QString recoverInterruptedSessions(QSqlDatabase &database)
+{
+    QSqlQuery query(database);
+    return execute(query, QStringLiteral(
+        "UPDATE analyticsSessions SET endedAt = lastSeenAt, status = 2 WHERE status = 0"));
+}
+
 QString startSession(QSqlDatabase &database, const QDateTime &now)
 {
     if (!now.isValid())
         return invalidTime();
     return transaction(database, [&] {
         QSqlQuery query(database);
-        if (!query.exec(QStringLiteral("UPDATE analyticsSessions SET endedAt = lastSeenAt, status = 2 WHERE status = 0")))
-            return sqlError(query);
         const auto timestamp = now.toMSecsSinceEpoch();
         QString error = execute(query, QStringLiteral(
-            "INSERT INTO analyticsSessions(openedAt, activitySince, lastSeenAt) VALUES (?, ?, ?)"),
+            "INSERT INTO analyticsSessions(openedAt, activitySince, lastSeenAt) "
+            "SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM analyticsSessions WHERE status = 0)"),
             {timestamp, timestamp, timestamp});
-        if (!error.isEmpty())
+        if (!error.isEmpty() || query.numRowsAffected() == 0)
             return error;
 
         const auto sessionId = query.lastInsertId().toLongLong();
@@ -342,10 +398,17 @@ QString checkpoint(QSqlDatabase &database, const QDateTime &now)
                    {now.toMSecsSinceEpoch()});
 }
 
-QString finishSession(QSqlDatabase &database, const QDateTime &now)
+QString finishSession(QSqlDatabase &database, const QDateTime &now, bool deleteSession)
 {
     if (!now.isValid())
         return invalidTime();
+    if (deleteSession) {
+        return transaction(database, [&] {
+            QSqlQuery query(database);
+            return deleteSessions(query, QStringLiteral("status = 0"));
+        });
+    }
+
     QSqlQuery query(database);
     const auto timestamp = now.toMSecsSinceEpoch();
     return execute(query, QStringLiteral(
@@ -403,7 +466,7 @@ QString recordPlay(QSqlDatabase &database, const QueueSong &song, const QDateTim
     if (!query.next())
         return sqlError(query);
     const auto sessionId = query.value(0).toLongLong();
-    const auto activitySince = query.value(1).toLongLong();
+    const auto trackingSince = query.value(1).toLongLong();
     query.finish();
 
     QString singerName;
@@ -420,7 +483,7 @@ QString recordPlay(QSqlDatabase &database, const QueueSong &song, const QDateTim
 
     QVariant ready;
     const auto previousTimestamp = previousEndedAt.toMSecsSinceEpoch();
-    if (gapMs && (*gapMs < 0 || !previousEndedAt.isValid() || previousTimestamp < activitySince))
+    if (gapMs && (*gapMs < 0 || !previousEndedAt.isValid() || previousTimestamp < trackingSince))
         gapMs.reset();
     if (gapMs && song.id > 0 && previousTimestamp <= timestamp) {
         if (!run(query, QStringLiteral(

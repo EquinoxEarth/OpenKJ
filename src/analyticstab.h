@@ -6,6 +6,7 @@
 #include <QWidget>
 
 class AnalyticsSongModel;
+class QCheckBox;
 class QComboBox;
 class QHideEvent;
 class QLabel;
@@ -26,9 +27,11 @@ public:
     void refresh();
     void refreshRotationReadiness();
     void setPlayingQueueId(qint64 id);
+    bool trackingActive() const;
 
 signals:
     void activityCleared();
+    void trackingActiveChanged(bool active);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -56,6 +59,9 @@ private:
     void updateRotationReadiness();
     void reloadLifetime();
     void updateLifetimeStatus();
+    void loadTrackingState();
+    void updateTrackingControl(const QString &error = {});
+    void toggleTracking();
     void clearActivity();
 
     QSqlDatabase m_database;
@@ -67,6 +73,7 @@ private:
     qint64 m_sessionId = 0;
     qint64 m_playingQueueId = 0;
     bool m_activityIsLive = false;
+    bool m_trackingActive = false;
     QString m_periodError;
     QTimer *m_refreshTimer = nullptr;
     QTimer *m_liveTimer = nullptr;
@@ -89,6 +96,8 @@ private:
     QLabel *m_singerSongsLabel = nullptr;
     QTableWidget *m_singerSongs = nullptr;
     QTableWidget *m_gapTable = nullptr;
+    QCheckBox *m_trackActivity = nullptr;
+    QLabel *m_trackingStatus = nullptr;
     QPushButton *m_clearButton = nullptr;
     AnalyticsSongModel *m_lifetimeModel = nullptr;
     QSortFilterProxyModel *m_lifetimeFilter = nullptr;

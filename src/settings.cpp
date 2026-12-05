@@ -61,6 +61,16 @@ void Settings::setLastRunVersion(const QString &version)
     settings->setValue("lastRunVersion", version);
 }
 
+bool Settings::analyticsTrackActivity() const
+{
+    return settings->value("analytics/trackActivity", false).toBool();
+}
+
+void Settings::setAnalyticsTrackActivity(bool enabled)
+{
+    settings->setValue("analytics/trackActivity", enabled);
+}
+
 bool Settings::safeStartupMode()
 {
     return m_safeStartupMode;

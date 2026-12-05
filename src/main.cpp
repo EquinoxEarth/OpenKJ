@@ -302,7 +302,6 @@ int main(int argc, char *argv[]) {
     splash.repaint();
 
     std::unique_ptr<MainWindow> mainWindow;
-    bool analyticsSessionStarted = false;
     QFutureWatcher<MediaInitializationResult> mediaInitialization;
     QObject::connect(&mediaInitialization, &QFutureWatcher<MediaInitializationResult>::finished, &a, [&] {
         const auto result = mediaInitialization.result();
@@ -318,8 +317,10 @@ int main(int argc, char *argv[]) {
         startupTimer.start();
         const auto path = dataDir.isEmpty() ? QString() : QDir(dataDir).filePath("openkj.sqlite");
         auto database = QSqlDatabase::addDatabase("QSQLITE");
-        const auto error = path.isEmpty() ? QObject::tr("No application data directory is available.")
-                                          : okj::openAndMigrateDatabase(database, path);
+        auto error = path.isEmpty() ? QObject::tr("No application data directory is available.")
+                                    : okj::openAndMigrateDatabase(database, path);
+        if (error.isEmpty())
+            error = okj::analytics::recoverInterruptedSessions(database);
         if (!error.isEmpty()) {
             logger->error("Database startup failed for {}: {}", path.toStdString(), error.toStdString());
             splash.hide();
@@ -332,10 +333,11 @@ int main(int argc, char *argv[]) {
             return;
         }
         logger->info("Database initialization completed in {} ms", startupTimer.restart());
-        const auto analyticsError = okj::analytics::startSession(database, openedAt);
-        analyticsSessionStarted = analyticsError.isEmpty();
-        if (!analyticsSessionStarted)
-            logger->warn("Could not start the Analytics session: {}", analyticsError.toStdString());
+        if (settings.analyticsTrackActivity()) {
+            const auto trackingError = okj::analytics::startSession(database, openedAt);
+            if (!trackingError.isEmpty())
+                logger->warn("Could not resume Activity tracking: {}", trackingError.toStdString());
+        }
         mainWindow = std::make_unique<MainWindow>(database);
         logger->info("Main window initialization completed in {} ms", startupTimer.elapsed());
         splash.finishWhenReady(mainWindow.get());
@@ -346,15 +348,23 @@ int main(int argc, char *argv[]) {
     const auto closedAt = QDateTime::currentDateTime();
     // Finish the worker before destroying QApplication, including an early quit.
     mediaInitialization.waitForFinished();
-    if (!mainWindow && exitCode == 0)
-        settings.setStartupOk(true);
-    // MainWindow drains confirmed plays before the database worker shuts down.
-    mainWindow.reset();
-    if (analyticsSessionStarted) {
+    if (mainWindow) {
+        // MainWindow drains confirmed plays before the database worker shuts down.
+        mainWindow.reset();
         auto database = QSqlDatabase::database();
+        QString trackingError;
+        const bool trackingActive = okj::analytics::trackingActive(database, &trackingError);
+        if (trackingError.isEmpty()) {
+            settings.setAnalyticsTrackActivity(trackingActive);
+            settings.sync();
+        } else {
+            logger->warn("Could not save the Activity tracking preference: {}", trackingError.toStdString());
+        }
         const auto error = okj::analytics::finishSession(database, closedAt);
         if (!error.isEmpty())
             logger->warn("Could not close the Analytics session: {}", error.toStdString());
+    } else if (exitCode == 0) {
+        settings.setStartupOk(true);
     }
     return exitCode;
 }

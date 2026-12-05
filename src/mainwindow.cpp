@@ -483,10 +483,18 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
     ui->tabWidget->addTab(m_libraryTab, tr("Library"));
     m_analyticsTab = new AnalyticsTab(m_database, ui->tabWidget);
     ui->tabWidget->addTab(m_analyticsTab, tr("Analytics"));
-    connect(m_analyticsTab, &AnalyticsTab::activityCleared, this, [this] {
+    const auto resetAnalyticsGap = [this] {
         m_analyticsTrackPlaying = false;
         m_analyticsPreviousEndedAt = {};
         m_analyticsGapTimer.invalidate();
+    };
+    connect(m_analyticsTab, &AnalyticsTab::activityCleared, this, resetAnalyticsGap);
+    connect(m_analyticsTab, &AnalyticsTab::trackingActiveChanged, this, [this, resetAnalyticsGap](bool active) {
+        resetAnalyticsGap();
+        if (active)
+            m_analyticsCheckpoint.start();
+        else
+            m_analyticsCheckpoint.stop();
     });
     const auto applyCompanyPriority = [this] {
         m_karaokeSongsModel.setCompanyPriority(m_libraryTab->companySortEnabled(), m_libraryTab->companyPriority());
@@ -1367,9 +1375,11 @@ void MainWindow::initDatabaseWorker() {
     connect(m_dbWorker, &DatabaseWorker::errorOccurred, this, reportDatabaseError);
     connect(&m_qModel, &TableModelQueueSongs::databaseWriteError, this, reportDatabaseError);
 
+    m_analyticsCheckpoint.setInterval(60'000);
     connect(&m_analyticsCheckpoint, &QTimer::timeout, m_dbWorker, &DatabaseWorker::checkpointAnalytics);
     m_dbThread->start();
-    m_analyticsCheckpoint.start(60'000);
+    if (m_analyticsTab->trackingActive())
+        m_analyticsCheckpoint.start();
 }
 
 
@@ -1530,7 +1540,7 @@ void MainWindow::recordKaraokeStart(const KaraokePlaybackRequest &request)
     const auto gapMs = m_analyticsGapTimer.isValid() ? std::optional{m_analyticsGapTimer.elapsed()}
                                                     : std::nullopt;
     m_analyticsGapTimer.invalidate();
-    m_analyticsTrackPlaying = request.trackSong;
+    m_analyticsTrackPlaying = request.trackSong && m_analyticsTab->trackingActive();
     if (!request.trackSong)
         return;
 

@@ -3,13 +3,18 @@
 #include "../src/databasecleanup.h"
 #include "../src/databaseschema.h"
 #include "../src/databaseworker.h"
+#include "../src/settings.h"
 
+#include <QAbstractButton>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScopeGuard>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -75,6 +80,31 @@ class AnalyticsTest : public QObject
         return QDateTime(date, QTime(hour, minute), QTimeZone::fromSecondsAheadOfUtc(-4 * 3600));
     }
 
+    static void respondToConfirmation(QWidget &parent, QAbstractButton &action, QMessageBox::ButtonRole role)
+    {
+        QTimer unexpectedDialog;
+        unexpectedDialog.setSingleShot(true);
+        connect(&unexpectedDialog, &QTimer::timeout, &parent, [&parent] {
+            if (auto *dialog = parent.findChild<QMessageBox *>())
+                dialog->reject();
+            QTest::qFail("Unexpected Analytics confirmation dialog", __FILE__, __LINE__);
+        });
+        unexpectedDialog.start(2000);
+        QTimer::singleShot(0, &parent, [&parent, role] {
+            auto *dialog = parent.findChild<QMessageBox *>();
+            QVERIFY(dialog);
+            for (auto *button : dialog->buttons()) {
+                if (dialog->buttonRole(button) == role) {
+                    button->click();
+                    return;
+                }
+            }
+            dialog->reject();
+            QFAIL("The expected Analytics confirmation button was missing");
+        });
+        action.click();
+    }
+
 private slots:
     void initTestCase()
     {
@@ -82,6 +112,9 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
         spdlog::null_logger_mt("logger");
         QVERIFY(m_temp.isValid());
+#ifdef Q_OS_LINUX
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_temp.filePath("settings"));
+#endif
     }
 
     void init()
@@ -397,8 +430,9 @@ private slots:
 
         m_database.close();
         QVERIFY2(m_database.open(), qPrintable(m_database.lastError().text()));
-        const auto reopened = showTime(firstDay.addDays(2), 17);
-        QCOMPARE(analytics::startSession(m_database, reopened), QString());
+        QCOMPARE(analytics::recoverInterruptedSessions(m_database), QString());
+        QVERIFY(!analytics::trackingActive(m_database));
+        QCOMPARE(analytics::days(m_database), (QList<QDate>{firstDay}));
         const auto recovered = analytics::sessions(m_database, firstDay);
         QCOMPARE(recovered.size(), 1);
         QCOMPARE(recovered.first().status, analytics::SessionStatus::Interrupted);
@@ -406,6 +440,8 @@ private slots:
         QCOMPARE(analytics::sessionActivity(m_database, recovered.first().id).songsPlayed, 1);
         QCOMPARE(analytics::sessions(m_database, firstDay.addDays(1)).size(), 0);
 
+        const auto reopened = showTime(firstDay.addDays(2), 17);
+        QCOMPARE(analytics::startSession(m_database, reopened), QString());
         m_worker->recordKaraokePlay(song, {}, reopened.addSecs(60));
         QCOMPARE(analytics::clearActivity(m_database, reopened.addSecs(120)), QString());
         const auto sessions = analytics::sessions(m_database);
@@ -430,6 +466,188 @@ private slots:
         QCOMPARE(okj::clearKaraokeLibrary(m_database).error, QString());
         QVERIFY(analytics::lifetimeSongs(m_database).isEmpty());
         QCOMPARE(analytics::sessionActivity(m_database, sessions.first().id).songsPlayed, 1);
+    }
+
+    void tracksOnlyExplicitlyStartedSessions()
+    {
+        addLibrarySongs();
+        const QDate showDate(2025, 10, 17);
+        const auto opened = showTime(showDate, 19);
+        QCOMPARE(analytics::recoverInterruptedSessions(m_database), QString());
+        QString error;
+        QVERIFY(!analytics::trackingActive(m_database, &error));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+
+        QSignalSpy errors(m_worker.get(), &DatabaseWorker::errorOccurred);
+        QVERIFY(m_worker->addSingerWithSong("Ada", 0, 1, 0, true));
+        const int adaId = number("SELECT singerid FROM rotationSingers WHERE name = 'Ada'");
+        const auto beforeStart = queueForSinger(adaId);
+        QCOMPARE(beforeStart.size(), 1);
+        m_worker->recordKaraokePlay(beforeStart.first(), "Ada", opened.addSecs(-60));
+        QVERIFY(queueForSinger(adaId).first().played);
+        QCOMPARE(number("SELECT plays FROM dbSongs WHERE songid = 1"), 1);
+        QCOMPARE(number("SELECT plays FROM historySongs WHERE filepath = '/first.zip'"), 1);
+        QVERIFY(analytics::sessions(m_database).isEmpty());
+        QVERIFY(analytics::days(m_database).isEmpty());
+
+        QCOMPARE(analytics::startSession(m_database, opened), QString());
+        QCOMPARE(analytics::startSession(m_database, opened.addSecs(1)), QString());
+        QVERIFY(analytics::trackingActive(m_database));
+        const auto active = analytics::sessions(m_database);
+        QCOMPARE(active.size(), 1);
+        QCOMPARE(active.first().openedAt, opened);
+        const auto firstSessionId = active.first().id;
+
+        QVERIFY(m_worker->addSongToQueue(adaId, 2, 0));
+        const auto tracked = queueForSinger(adaId);
+        QCOMPARE(tracked.size(), 2);
+        const auto nextSong = tracked.last();
+        // The worker saves the playback and lifetime count, but the Activity period has a later start.
+        m_worker->recordKaraokePlay(nextSong, "Ada", opened.addSecs(-2));
+        QVERIFY(queueForSinger(adaId).last().played);
+        QCOMPARE(analytics::sessionActivity(m_database, firstSessionId).songsPlayed, 0);
+
+        m_worker->recordKaraokePlay(nextSong, "Ada", opened.addSecs(10), 15000, opened.addSecs(-5));
+        auto activity = analytics::sessionActivity(m_database, firstSessionId, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(activity.singersWhoSang, 1);
+        QCOMPARE(activity.songsQueued, 1);
+        QCOMPARE(activity.songsPlayed, 1);
+        QCOMPARE(activity.gaps, 0);
+        QCOMPARE(number("SELECT plays FROM dbSongs WHERE songid = 2"), 2);
+        QCOMPARE(number("SELECT plays FROM historySongs WHERE filepath = '/second.zip'"), 2);
+
+        const auto closed = opened.addSecs(120);
+        QCOMPARE(analytics::finishSession(m_database, closed), QString());
+        QVERIFY(!analytics::trackingActive(m_database));
+        const auto saved = analytics::sessions(m_database);
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(saved.first().status, analytics::SessionStatus::Finished);
+        QCOMPARE(saved.first().endedAt, closed);
+
+        const auto offDay = showDate.addDays(1);
+        m_worker->recordKaraokePlay(nextSong, "Ada", showTime(offDay, 14));
+        QVERIFY(!analytics::days(m_database).contains(offDay));
+        QCOMPARE(analytics::sessionActivity(m_database, firstSessionId).songsPlayed, 1);
+
+        const auto reopened = showTime(showDate.addDays(2), 20);
+        QCOMPARE(analytics::startSession(m_database, reopened), QString());
+        const auto sessions = analytics::sessions(m_database);
+        QCOMPARE(sessions.size(), 2);
+        QCOMPARE(sessions.first().openedAt, reopened);
+        QVERIFY(sessions.first().id != firstSessionId);
+        QCOMPARE(analytics::sessionActivity(m_database, sessions.first().id).songsPlayed, 0);
+        QCOMPARE(errors.size(), 0);
+    }
+
+    void deletesOnlyTheCurrentSessionAndItsActivity()
+    {
+        addLibrarySongs();
+        const auto opened = showTime(QDate::currentDate(), 9);
+        QCOMPARE(analytics::startSession(m_database, opened), QString());
+        QVERIFY(m_worker->addSingerWithSong("Ada", 0, 1, 0, true));
+        const int adaId = number("SELECT singerid FROM rotationSingers WHERE name = 'Ada'");
+        const auto firstQueue = queueForSinger(adaId);
+        QCOMPARE(firstQueue.size(), 1);
+        m_worker->recordKaraokePlay(firstQueue.first(), "Ada", opened.addSecs(5));
+        QCOMPARE(analytics::finishSession(m_database, opened.addSecs(10)), QString());
+        const auto saved = analytics::sessions(m_database, opened.date());
+        QCOMPARE(saved.size(), 1);
+
+        QCOMPARE(analytics::startSession(m_database, opened.addSecs(20)), QString());
+        QVERIFY(m_worker->addSongToQueue(adaId, 2, 0));
+        const auto secondQueue = queueForSinger(adaId);
+        QCOMPARE(secondQueue.size(), 2);
+        m_worker->recordKaraokePlay(secondQueue.last(), "Ada", opened.addSecs(25));
+        const auto today = analytics::sessions(m_database, opened.date());
+        QCOMPARE(today.size(), 2);
+        const auto deletedId = today.first().id;
+        QCOMPARE(analytics::dayActivity(m_database, opened.date()).songsPlayed, 2);
+
+        exec("CREATE TRIGGER prevent_session_delete BEFORE DELETE ON analyticsSessions "
+             "BEGIN SELECT RAISE(ABORT, 'injected session delete failure'); END");
+        const auto error = analytics::finishSession(m_database, opened.addSecs(30), true);
+        QVERIFY2(error.contains("injected session delete failure"), qPrintable(error));
+        QVERIFY(analytics::trackingActive(m_database));
+        QCOMPARE(analytics::sessionActivity(m_database, deletedId).songsPlayed, 1);
+        exec("DROP TRIGGER prevent_session_delete");
+
+        QCOMPARE(analytics::finishSession(m_database, opened.addSecs(30), true), QString());
+        QVERIFY(!analytics::trackingActive(m_database));
+        const auto remaining = analytics::sessions(m_database, opened.date());
+        QCOMPARE(remaining.size(), 1);
+        QCOMPARE(remaining.first().id, saved.first().id);
+        QCOMPARE(analytics::dayActivity(m_database, opened.date()).songsPlayed, 1);
+        QCOMPARE(analytics::sessionActivity(m_database, deletedId).signedUp, 0);
+        QCOMPARE(analytics::sessionActivity(m_database, deletedId).songsQueued, 0);
+        QCOMPARE(analytics::sessionActivity(m_database, deletedId).songsPlayed, 0);
+        QCOMPARE(number("SELECT plays FROM dbSongs WHERE songid = 2"), 1);
+        QCOMPARE(number("SELECT plays FROM historySongs WHERE filepath = '/second.zip'"), 1);
+        QVERIFY(queueForSinger(adaId).last().played);
+
+        const auto newDay = showTime(opened.date().addDays(3), 17);
+        QCOMPARE(analytics::startSession(m_database, newDay), QString());
+        QCOMPARE(analytics::finishSession(m_database, newDay.addSecs(1), true), QString());
+        QVERIFY(!analytics::days(m_database).contains(newDay.date()));
+        QCOMPARE(analytics::sessions(m_database).size(), 1);
+    }
+
+    void remembersTrackActivityAcrossCleanReopens()
+    {
+        Settings previousSettings;
+        auto *preferences = previousSettings.findChild<QSettings *>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(preferences);
+        const auto key = QStringLiteral("analytics/trackActivity");
+        const auto previousValue = preferences->value(key);
+        const auto restorePreference = qScopeGuard([&] {
+            if (previousValue.isValid())
+                preferences->setValue(key, previousValue);
+            else
+                preferences->remove(key);
+            previousSettings.sync();
+        });
+        preferences->remove(key);
+        previousSettings.sync();
+        QVERIFY(!Settings().analyticsTrackActivity());
+
+        const auto saveSelection = [this, &previousSettings, preferences] {
+            previousSettings.setAnalyticsTrackActivity(analytics::trackingActive(m_database));
+            previousSettings.sync();
+            return preferences->status();
+        };
+        const auto openWithPreference = [this](const QDateTime &openedAt) {
+            m_database.close();
+            QVERIFY2(m_database.open(), qPrintable(m_database.lastError().text()));
+            QCOMPARE(analytics::recoverInterruptedSessions(m_database), QString());
+            if (Settings().analyticsTrackActivity())
+                QCOMPARE(analytics::startSession(m_database, openedAt), QString());
+        };
+
+        const auto firstOpen = showTime(QDate(2025, 10, 17), 19);
+        QCOMPARE(analytics::startSession(m_database, firstOpen), QString());
+        QCOMPARE(saveSelection(), QSettings::NoError);
+        const auto firstClose = firstOpen.addSecs(60);
+        QCOMPARE(analytics::finishSession(m_database, firstClose), QString());
+
+        const auto secondOpen = firstOpen.addDays(1);
+        openWithPreference(secondOpen);
+        QVERIFY(analytics::trackingActive(m_database));
+        const auto afterReopen = analytics::sessions(m_database);
+        QCOMPARE(afterReopen.size(), 2);
+        QCOMPARE(afterReopen.first().openedAt, secondOpen);
+        QCOMPARE(afterReopen.first().status, analytics::SessionStatus::Running);
+        QCOMPARE(afterReopen.last().openedAt, firstOpen);
+        QCOMPARE(afterReopen.last().endedAt, firstClose);
+        QCOMPARE(afterReopen.last().status, analytics::SessionStatus::Finished);
+
+        QCOMPARE(analytics::finishSession(m_database, secondOpen.addSecs(60)), QString());
+        QCOMPARE(saveSelection(), QSettings::NoError);
+        const auto thirdOpen = secondOpen.addDays(1);
+        openWithPreference(thirdOpen);
+        QVERIFY(!analytics::trackingActive(m_database));
+        QVERIFY(!Settings().analyticsTrackActivity());
+        QCOMPARE(analytics::sessions(m_database).size(), 2);
+        QVERIFY(!analytics::days(m_database).contains(thirdOpen.date()));
     }
 
     void preservesLifetimeCountAcrossRemovalAndReaddition()
@@ -465,6 +683,59 @@ private slots:
         QCOMPARE(lifetime.first().plays, 7);
         QVERIFY(!lifetime.first().archived);
         QCOMPARE(number("SELECT plays FROM dbSongs WHERE songid = 4"), 7);
+    }
+
+    void activityCheckboxStartsTracksAndShowsKeepDeleteCancel()
+    {
+        AnalyticsTab tab(m_database);
+        tab.show();
+        QSignalSpy toggles(&tab, &AnalyticsTab::trackingActiveChanged);
+        auto *track = tab.findChild<QCheckBox *>("analyticsTrackActivity");
+        QVERIFY(track);
+        QTRY_VERIFY(track->isEnabled());
+        QVERIFY(!track->isChecked());
+        QVERIFY(!tab.trackingActive());
+        QVERIFY(analytics::sessions(m_database).isEmpty());
+
+        const auto beforeClick = QDateTime::currentDateTime();
+        track->click();
+        QVERIFY(track->isChecked());
+        QVERIFY(tab.trackingActive());
+        QVERIFY(analytics::trackingActive(m_database));
+        const auto started = analytics::sessions(m_database);
+        QCOMPARE(started.size(), 1);
+        QVERIFY(started.first().openedAt >= beforeClick);
+        QCOMPARE(toggles.size(), 1);
+        QCOMPARE(toggles.first().first().toBool(), true);
+
+        respondToConfirmation(tab, *track, QMessageBox::RejectRole);
+        QVERIFY(track->isChecked());
+        QVERIFY(analytics::trackingActive(m_database));
+        QCOMPARE(toggles.size(), 1);
+        QCOMPARE(analytics::sessions(m_database).first().id, started.first().id);
+
+        respondToConfirmation(tab, *track, QMessageBox::AcceptRole);
+        QVERIFY(!track->isChecked());
+        QVERIFY(!analytics::trackingActive(m_database));
+        QCOMPARE(toggles.size(), 2);
+        QCOMPARE(toggles.last().first().toBool(), false);
+        const auto kept = analytics::sessions(m_database);
+        QCOMPARE(kept.size(), 1);
+        QCOMPARE(kept.first().id, started.first().id);
+        QCOMPARE(kept.first().status, analytics::SessionStatus::Finished);
+
+        track->click();
+        QVERIFY(track->isChecked());
+        QCOMPARE(analytics::sessions(m_database).size(), 2);
+        respondToConfirmation(tab, *track, QMessageBox::DestructiveRole);
+        QVERIFY(!track->isChecked());
+        QVERIFY(!tab.trackingActive());
+        QVERIFY(!analytics::trackingActive(m_database));
+        QCOMPARE(toggles.size(), 4);
+        QCOMPARE(toggles.last().first().toBool(), false);
+        const auto remaining = analytics::sessions(m_database);
+        QCOMPARE(remaining.size(), 1);
+        QCOMPARE(remaining.first().id, kept.first().id);
     }
 
     void showsTurnoutRangeAndLiveQueueReadiness()
@@ -572,33 +843,10 @@ private slots:
         auto *clear = tab.findChild<QPushButton *>("analyticsClearActivity");
         QVERIFY(clear && clear->isEnabled());
         QSignalSpy cleared(&tab, &AnalyticsTab::activityCleared);
-        const auto respondToClear = [&tab, clear](QMessageBox::ButtonRole role) {
-            QTimer unexpectedDialog;
-            unexpectedDialog.setSingleShot(true);
-            connect(&unexpectedDialog, &QTimer::timeout, &tab, [&tab] {
-                if (auto *dialog = tab.findChild<QMessageBox *>())
-                    dialog->reject();
-                QTest::qFail("Unexpected dialog when clearing activity", __FILE__, __LINE__);
-            });
-            unexpectedDialog.start(2000);
-            QTimer::singleShot(0, &tab, [&tab, role] {
-                auto *dialog = tab.findChild<QMessageBox *>();
-                QVERIFY(dialog);
-                for (auto *button : dialog->buttons()) {
-                    if (dialog->buttonRole(button) == role) {
-                        button->click();
-                        return;
-                    }
-                }
-                dialog->reject();
-                QFAIL("The expected activity history confirmation button was missing");
-            });
-            clear->click();
-        };
-        respondToClear(QMessageBox::RejectRole);
+        respondToConfirmation(tab, *clear, QMessageBox::RejectRole);
         QCOMPARE(cleared.size(), 0);
         QCOMPARE(analytics::sessions(m_database).size(), 2);
-        respondToClear(QMessageBox::DestructiveRole);
+        respondToConfirmation(tab, *clear, QMessageBox::DestructiveRole);
         QCOMPARE(cleared.size(), 1);
         QCOMPARE(period->count(), 0);
 

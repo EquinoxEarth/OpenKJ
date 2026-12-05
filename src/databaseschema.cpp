@@ -75,7 +75,7 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
     if (version < 105 && !addColumn("rotationSingers", "addts", "TIMESTAMP"))
         return query.lastError().text();
 
-    constexpr int currentVersion = 113;
+    constexpr int currentVersion = 115;
     if (version < 106) {
         if (!query.exec("CREATE TABLE IF NOT EXISTS dbSongHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, filepath TEXT, artist TEXT, title TEXT, songid TEXT, timestamp TIMESTAMP)") ||
             !query.exec("CREATE INDEX IF NOT EXISTS idx_filepath ON dbSongHistory(filepath)") ||

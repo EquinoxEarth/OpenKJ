@@ -79,9 +79,11 @@ struct LifetimeSong {
 };
 
 QString ensureSchema(QSqlDatabase &database);
+bool trackingActive(QSqlDatabase &database, QString *error = nullptr);
+QString recoverInterruptedSessions(QSqlDatabase &database);
 QString startSession(QSqlDatabase &database, const QDateTime &now);
 QString checkpoint(QSqlDatabase &database, const QDateTime &now);
-QString finishSession(QSqlDatabase &database, const QDateTime &now);
+QString finishSession(QSqlDatabase &database, const QDateTime &now, bool deleteSession = false);
 QString clearActivity(QSqlDatabase &database, const QDateTime &now);
 // Use the caller's transaction so confirmed plays and library counts commit together.
 QString recordPlay(QSqlDatabase &database, const QueueSong &song, const QDateTime &playedAt,

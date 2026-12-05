@@ -78,6 +78,8 @@ public:
     void setStartupOk(bool ok);
     [[nodiscard]] QString lastRunVersion() const;
     void setLastRunVersion(const QString &version);
+    [[nodiscard]] bool analyticsTrackActivity() const;
+    void setAnalyticsTrackActivity(bool enabled);
     [[nodiscard]] static bool safeStartupMode();
     static void setSafeStartupMode(bool safeMode);
     static void setSkipLegacyUiRestoreOnUpgrade(bool skip);

@@ -185,7 +185,7 @@ private slots:
         exec("PRAGMA user_version = 107");
         exec("INSERT INTO queueSongs (singer, song, played, position) VALUES (4, 7, 0, 2)");
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
         QCOMPARE(value("SELECT song FROM queueSongs WHERE singer = 4").toInt(), 7);
         QCOMPARE(value("SELECT COUNT(*) FROM pragma_index_info('idx_queue_singer_played_position') "
                        "WHERE (seqno = 0 AND name = 'singer') OR (seqno = 1 AND name = 'played') "
@@ -203,7 +203,7 @@ private slots:
              "VALUES (42, '/library/song.zip', -4, 12)");
 
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
         QCOMPARE(value("SELECT name FROM historySingers WHERE id = 42").toString(), QString("Existing Singer"));
         QCOMPARE(value("SELECT keychange FROM historySongs WHERE historySinger = 42").toInt(), -4);
         QCOMPARE(value("SELECT plays FROM historySongs WHERE historySinger = 42").toInt(), 12);
@@ -233,7 +233,7 @@ private slots:
         exec("INSERT INTO regularVenueSingers (venueId, singerId) VALUES (2, 42)");
 
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
         QCOMPARE(value("SELECT tag FROM regularVenues WHERE id=2").toString(), QString(""));
         QCOMPARE(value("SELECT singerId FROM regularVenueSingers WHERE venueId=2").toInt(), 42);
         exec("UPDATE regularVenues SET tag='LEG' WHERE id=2");
@@ -244,7 +244,7 @@ private slots:
     void freshDatabase()
     {
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
         QCOMPARE(value("PRAGMA synchronous").toInt(), 2);
         exec("INSERT INTO dbsongs (path, searchstring) VALUES ('/library/song.zip', 'search')");
         QCOMPARE(value("SELECT plays FROM dbsongs").toInt(), 0);
@@ -259,7 +259,7 @@ private slots:
     {
         createLegacyDatabase();
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
         QCOMPARE(value("SELECT searchstring FROM dbsongs WHERE songid = 1").toString(),
                  QString("song.zip Artist Title DISC-1"));
         QCOMPARE(value("SELECT count(*) FROM historySingers").toInt(), 1);
@@ -298,7 +298,7 @@ private slots:
 
         exec("DROP TRIGGER fail_history");
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
         QCOMPARE(value("SELECT count(*) FROM historySongs").toInt(), 2);
         QCOMPARE(value("SELECT plays FROM historySongs WHERE songid = 'DISC-1'").toInt(), 2);
     }
@@ -311,7 +311,7 @@ private slots:
         exec("DELETE FROM historySongs WHERE songid = 'DISC-2'");
         exec("PRAGMA user_version = 105");
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
         QCOMPARE(value("SELECT count(*) FROM historySingers").toInt(), 1);
         QCOMPARE(value("SELECT count(*) FROM historySongs").toInt(), 2);
         QCOMPARE(value("SELECT plays FROM historySongs WHERE songid = 'DISC-1'").toInt(), 12);
@@ -328,7 +328,7 @@ private slots:
              "(3, 'Artist', 'Title', '!!BAD!!', '/three.zip', 'three', 'three Artist Title !!BAD!!'), "
              "(4, 'Artist', 'Title', '!!DROPPED!!', '/four.zip', 'four', 'four Artist Title !!DROPPED!!')");
         migrate();
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
         QCOMPARE(value("SELECT discid FROM dbsongs WHERE songid = 1").toString(), QString("SC012"));
         QCOMPARE(value("SELECT COUNT(*) FROM dbsongs WHERE songid IN (2, 3) AND discid = ''").toInt(), 2);
         QCOMPARE(value("SELECT COUNT(*) FROM dbsongs WHERE healthFlagged = 1 AND healthExcluded = 1").toInt(), 3);
@@ -353,7 +353,7 @@ private slots:
         m_database.close();
         const auto error = okj::openAndMigrateDatabase(m_database, m_path);
         QVERIFY2(error.contains("historySongs"), qPrintable(error));
-        QCOMPARE(value("PRAGMA user_version").toInt(), 112);
+        QCOMPARE(value("PRAGMA user_version").toInt(), 113);
     }
 };
 

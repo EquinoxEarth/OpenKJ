@@ -2,7 +2,9 @@
 #define DATABASEWORKER_H
 
 #include <QObject>
+#include <QDateTime>
 #include <functional>
+#include <optional>
 #include <QSqlDatabase>
 #include <QList>
 #include <QString>
@@ -15,6 +17,10 @@ class DatabaseWorker : public QObject
 public:
     explicit DatabaseWorker(const QString &dbPath, QObject *parent = nullptr);
     ~DatabaseWorker() override;
+    void recordKaraokePlay(const okj::QueueSong &song, const QString &historySinger,
+                           const QDateTime &playedAt, std::optional<qint64> gapMs = {},
+                           const QDateTime &previousEndedAt = {});
+    void checkpointAnalytics();
 
 public slots:
     void init(); // Initialize connection on worker thread
@@ -39,8 +45,6 @@ public slots:
     void deleteQueueSong(int singerId, int queueSongId);
     void setQueueSongKey(int singerId, int songId, int key);
     void setQueueSongPlayed(int singerId, int songId, bool played);
-    void recordKaraokePlay(const okj::QueueSong &song, const QString &historySinger,
-                           const QDateTime &playedAt);
     void removeAllQueueSongs(int singerId);
     void commitRotation(const QList<okj::RotationSinger> &singers, const QList<okj::RotationSinger> &expected);
     void commitQueue(int singerId, const QList<okj::QueueSong> &songs, const QList<okj::QueueSong> &expected);
@@ -64,6 +68,7 @@ private:
     bool write(int singerId, const std::function<void()> &operation);
     QString m_dbPath;
     QSqlDatabase m_db;
+    bool m_hasAnalytics{false};
 };
 
 #endif // DATABASEWORKER_H

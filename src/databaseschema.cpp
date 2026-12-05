@@ -1,4 +1,5 @@
 #include "databaseschema.h"
+#include "analytics.h"
 
 #include <QDateTime>
 #include <QDebug>
@@ -74,7 +75,7 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
     if (version < 105 && !addColumn("rotationSingers", "addts", "TIMESTAMP"))
         return query.lastError().text();
 
-    constexpr int currentVersion = 112;
+    constexpr int currentVersion = 113;
     if (version < 106) {
         if (!query.exec("CREATE TABLE IF NOT EXISTS dbSongHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, filepath TEXT, artist TEXT, title TEXT, songid TEXT, timestamp TIMESTAMP)") ||
             !query.exec("CREATE INDEX IF NOT EXISTS idx_filepath ON dbSongHistory(filepath)") ||
@@ -192,6 +193,10 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
         !query.exec("SELECT venueId, singerId FROM regularVenueSingers LIMIT 0"))
         return QStringLiteral("The database schema is incomplete. %1").arg(query.lastError().text());
     query.finish();
+
+    const auto analyticsError = analytics::ensureSchema(database);
+    if (!analyticsError.isEmpty())
+        return analyticsError;
 
     if (version < currentVersion &&
         !query.exec(QStringLiteral("PRAGMA user_version = %1").arg(currentVersion)))

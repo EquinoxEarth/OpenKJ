@@ -1,9 +1,11 @@
 #include "databaseworker.h"
+#include "analytics.h"
 #include "historysingerlookup.h"
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QSqlRecord>
 #include <QDateTime>
+#include <QDebug>
 #include <spdlog/spdlog.h>
 #include <chrono>
 #include <QMap>
@@ -116,6 +118,7 @@ void DatabaseWorker::init()
     }
     query.exec("PRAGMA cache_size=300000");
     query.exec("PRAGMA temp_store=2");
+    m_hasAnalytics = m_db.tables(QSql::Tables).contains(QStringLiteral("analyticsSessions"));
 }
 
 void DatabaseWorker::loadRotation()
@@ -477,7 +480,8 @@ void DatabaseWorker::setQueueSongPlayed(int singerId, int songId, bool played)
 }
 
 void DatabaseWorker::recordKaraokePlay(const okj::QueueSong &song, const QString &historySinger,
-                                       const QDateTime &playedAt)
+                                       const QDateTime &playedAt, std::optional<qint64> gapMs,
+                                       const QDateTime &previousEndedAt)
 {
     int plays = 0;
     if (!write(song.singerId, [&] {
@@ -531,6 +535,11 @@ void DatabaseWorker::recordKaraokePlay(const okj::QueueSong &song, const QString
             execute(query);
             require(query.numRowsAffected() == 1, "The played song is no longer in the singer's queue.");
         }
+        if (m_hasAnalytics) {
+            const auto error = okj::analytics::recordPlay(m_db, song, playedAt, gapMs, previousEndedAt);
+            if (!error.isEmpty())
+                throw std::runtime_error(error.toStdString());
+        }
     }))
         return;
 
@@ -539,6 +548,15 @@ void DatabaseWorker::recordKaraokePlay(const okj::QueueSong &song, const QString
         emit queueUpdated(song.singerId);
         loadRotation();
     }
+}
+
+void DatabaseWorker::checkpointAnalytics()
+{
+    if (!m_hasAnalytics)
+        return;
+    const auto error = okj::analytics::checkpoint(m_db, QDateTime::currentDateTime());
+    if (!error.isEmpty())
+        qWarning().noquote() << "Could not checkpoint the Analytics session:" << error;
 }
 
 void DatabaseWorker::removeAllQueueSongs(int singerId)

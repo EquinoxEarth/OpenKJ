@@ -8,6 +8,8 @@
 #include <QSqlTableModel>
 #include <QTemporaryDir>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QTimer>
 #include <QSplashScreen>
 #include <QLabel>
 #include "dlgdatabase.h"
@@ -57,6 +59,7 @@
 
 class QMessageBox;
 class LibraryTab;
+class AnalyticsTab;
 
 namespace Ui {
     class MainWindow;
@@ -93,6 +96,8 @@ private:
     SfxEntry m_lastRtClickedSfxBtn;
     QSqlDatabase m_database;
     LibraryTab *m_libraryTab{};
+    AnalyticsTab *m_analyticsTab{};
+    QTimer m_analyticsCheckpoint{this};
     TableModelKaraokeSongs m_karaokeSongsModel;
     TableModelQueueSongs m_qModel{m_karaokeSongsModel, this};
     ItemDelegateQueueSongs m_qDelegate{this};
@@ -188,6 +193,9 @@ private:
     std::optional<KaraokePlaybackRequest> m_pendingKaraokePlayback;
     std::optional<KaraokePlaybackRequest> m_startingKaraokePlayback;
     bool m_karaokeStopReady{false};
+    bool m_analyticsTrackPlaying{false};
+    QDateTime m_analyticsPreviousEndedAt;
+    QElapsedTimer m_analyticsGapTimer;
     int m_preparingSingerId{-1};
     int m_preparingQueueSongId{-1};
     int m_playingQueueSongId{-1};

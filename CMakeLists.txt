@@ -95,6 +95,9 @@ include_directories(${GSTREAMER_INCLUDE_DIRS})
 link_directories(${GSTREAMER_LIBRARY_DIRS})
 set(GSTREAMER_LIBRARIES ${GSTREAMER_LIBRARIES})
 
+add_library(openkj-analytics-data STATIC src/analytics.cpp)
+target_link_libraries(openkj-analytics-data PUBLIC Qt6::Sql PRIVATE Qt6::Widgets spdlog::spdlog)
+
 set(SOURCE_FILES
         src/main.cpp
         src/mediainitialization.cpp
@@ -114,6 +117,8 @@ set(SOURCE_FILES
         src/librarycompanypriority.h
         src/librarytab.cpp
         src/librarytab.h
+        src/analyticstab.cpp
+        src/analyticstab.h
         src/librarytabdata.cpp
         src/librarytrackhealth.cpp
         src/trackgaincache.cpp
@@ -322,12 +327,19 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
     set_tests_properties(logging PROPERTIES TIMEOUT 10)
     add_executable(openkj-database-schema-test
         packaging/database_schema_test.cpp src/databaseschema.cpp src/databasecleanup.cpp src/trackgaincache.cpp)
-    target_link_libraries(openkj-database-schema-test PRIVATE Qt6::Test Qt6::Sql)
+    target_link_libraries(openkj-database-schema-test PRIVATE openkj-analytics-data Qt6::Test Qt6::Sql)
     add_test(NAME database-schema COMMAND openkj-database-schema-test)
     set_tests_properties(database-schema PROPERTIES TIMEOUT 15)
+    add_executable(openkj-analytics-test
+        packaging/analytics_test.cpp src/databaseschema.cpp src/databasecleanup.cpp src/trackgaincache.cpp
+        src/databaseworker.cpp src/okjtypes.cpp src/settings.cpp src/simplecrypt.cpp src/analyticstab.cpp)
+    target_link_libraries(openkj-analytics-test PRIVATE openkj-analytics-data Qt6::Test Qt6::Widgets
+        Qt6::Sql spdlog::spdlog)
+    add_test(NAME analytics COMMAND openkj-analytics-test)
+    set_tests_properties(analytics PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(openkj-regulars-import-test
         packaging/regulars_import_test.cpp src/databaseschema.cpp src/regularsimport.cpp)
-    target_link_libraries(openkj-regulars-import-test PRIVATE Qt6::Test Qt6::Sql)
+    target_link_libraries(openkj-regulars-import-test PRIVATE openkj-analytics-data Qt6::Test Qt6::Sql)
     add_test(NAME regulars-import COMMAND openkj-regulars-import-test)
     set_tests_properties(regulars-import PROPERTIES TIMEOUT 15)
     add_executable(openkj-regular-history-edit-test
@@ -335,12 +347,12 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
         src/dlgregularsingers.ui src/dlgregularhistory.cpp src/customlineedit.cpp
         src/models/tablemodelhistorysingers.cpp src/models/tablemodelhistorysongs.cpp src/models/tablemodelkaraokesongs.cpp
         src/models/tablemodelrotation.cpp src/okjtypes.cpp src/settings.cpp src/simplecrypt.cpp src/resources.qrc)
-    target_link_libraries(openkj-regular-history-edit-test PRIVATE Qt6::Test Qt6::Widgets Qt6::Sql
+    target_link_libraries(openkj-regular-history-edit-test PRIVATE openkj-analytics-data Qt6::Test Qt6::Widgets Qt6::Sql
         Qt6::Svg Qt6::Concurrent spdlog::spdlog)
     add_test(NAME regular-history-edit COMMAND openkj-regular-history-edit-test)
     set_tests_properties(regular-history-edit PROPERTIES TIMEOUT 20 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(openkj-song-edit-test packaging/song_edit_test.cpp src/songedit.cpp src/databaseschema.cpp)
-    target_link_libraries(openkj-song-edit-test PRIVATE Qt6::Test Qt6::Sql)
+    target_link_libraries(openkj-song-edit-test PRIVATE openkj-analytics-data Qt6::Test Qt6::Sql)
     add_test(NAME song-edit COMMAND openkj-song-edit-test
         -o -,txt -o song-edit-results.txt,txt)
     set_tests_properties(song-edit PROPERTIES TIMEOUT 15)
@@ -362,13 +374,13 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
     set_tests_properties(library-catalog PROPERTIES TIMEOUT 20)
     add_executable(openkj-library-tab-data-test packaging/library_tab_data_test.cpp
         src/librarytabdata.cpp src/librarytrackhealth.cpp src/databaseschema.cpp src/mzarchive.cpp)
-    target_link_libraries(openkj-library-tab-data-test PRIVATE Qt6::Test Qt6::Sql spdlog::spdlog zip)
+    target_link_libraries(openkj-library-tab-data-test PRIVATE openkj-analytics-data Qt6::Test Qt6::Sql spdlog::spdlog zip)
     add_test(NAME library-tab-data COMMAND openkj-library-tab-data-test)
     set_tests_properties(library-tab-data PROPERTIES TIMEOUT 25)
     add_executable(openkj-library-tab-test packaging/library_tab_test.cpp
         src/librarytab.cpp src/librarytabdata.cpp src/librarycatalog.cpp src/librarytrackhealth.cpp
         src/databaseschema.cpp src/mzarchive.cpp src/settings.cpp src/simplecrypt.cpp)
-    target_link_libraries(openkj-library-tab-test PRIVATE Qt6::Test Qt6::Widgets Qt6::Sql
+    target_link_libraries(openkj-library-tab-test PRIVATE openkj-analytics-data Qt6::Test Qt6::Widgets Qt6::Sql
         Qt6::Concurrent spdlog::spdlog zip)
     add_test(NAME library-tab COMMAND openkj-library-tab-test)
     set_tests_properties(library-tab PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -425,14 +437,14 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
         src/okjtypes.cpp
         src/settings.cpp
         src/simplecrypt.cpp)
-    target_link_libraries(openkj-queue-append-test PRIVATE Qt6::Widgets Qt6::Sql spdlog::spdlog)
+    target_link_libraries(openkj-queue-append-test PRIVATE openkj-analytics-data Qt6::Widgets Qt6::Sql spdlog::spdlog)
     add_test(NAME queue-append COMMAND openkj-queue-append-test)
     set_tests_properties(queue-append PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(openkj-queue-loading-test
         packaging/queue_loading_test.cpp src/databaseworker.cpp src/models/tablemodelrotation.cpp
         src/models/tablemodelqueuesongs.cpp src/models/tablemodelkaraokesongs.cpp
         src/okjtypes.cpp src/settings.cpp src/simplecrypt.cpp src/resources.qrc)
-    target_link_libraries(openkj-queue-loading-test PRIVATE Qt6::Test Qt6::Widgets Qt6::Sql
+    target_link_libraries(openkj-queue-loading-test PRIVATE openkj-analytics-data Qt6::Test Qt6::Widgets Qt6::Sql
         Qt6::Svg Qt6::Concurrent spdlog::spdlog)
     add_test(NAME queue-loading COMMAND openkj-queue-loading-test)
     set_tests_properties(queue-loading PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -485,7 +497,7 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Linux" OR ${CMAKE_SYSTEM_NAME} MATCHES "FreeBS
     add_executable(openkj
             ${SOURCE_FILES}
             )
-    target_link_libraries(openkj PRIVATE ${LIBRARIES})
+    target_link_libraries(openkj PRIVATE openkj-analytics-data ${LIBRARIES})
 
     install(
             TARGETS openkj
@@ -570,7 +582,7 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
             BUILD_WITH_INSTALL_RPATH TRUE
             INSTALL_RPATH "@executable_path/../Frameworks"
             )
-    target_link_libraries(openkj PRIVATE ${LIBRARIES})
+    target_link_libraries(openkj PRIVATE openkj-analytics-data ${LIBRARIES})
     target_include_directories(openkj PRIVATE
             src
             ${taglib_SOURCE_DIR}/taglib/toolkit
@@ -649,7 +661,7 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Windows")
             ${SOURCE_FILES}
             ${WINDOWS_ICON_RC}
             )
-    target_link_libraries(openkj PRIVATE ${LIBRARIES})
+    target_link_libraries(openkj PRIVATE openkj-analytics-data ${LIBRARIES})
     target_include_directories(openkj PRIVATE
             src
             ${taglib_SOURCE_DIR}/taglib/toolkit

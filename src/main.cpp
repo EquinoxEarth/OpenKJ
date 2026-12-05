@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QDebug>
 #include <QDate>
+#include <QDateTime>
 #include "mainwindow.h"
 #include <QStyleFactory>
 #include <QStringList>
@@ -22,6 +23,7 @@
 #include "startupsplash.h"
 #include "mediainitialization.h"
 #include "databaseschema.h"
+#include "analytics.h"
 #include "startuplogging.h"
 #include <memory>
 #include <spdlog/sinks/stdout_color_sinks.h>
@@ -167,6 +169,7 @@ static spdlog::level::level_enum logLevel(int setting)
 }
 
 int main(int argc, char *argv[]) {
+    const auto openedAt = QDateTime::currentDateTime();
     auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
     console->set_pattern("[%^%l%$] %v");
     const auto consoleLevel = logLevel(settings.getConsoleLogLevel());
@@ -299,6 +302,7 @@ int main(int argc, char *argv[]) {
     splash.repaint();
 
     std::unique_ptr<MainWindow> mainWindow;
+    bool analyticsSessionStarted = false;
     QFutureWatcher<MediaInitializationResult> mediaInitialization;
     QObject::connect(&mediaInitialization, &QFutureWatcher<MediaInitializationResult>::finished, &a, [&] {
         const auto result = mediaInitialization.result();
@@ -328,6 +332,10 @@ int main(int argc, char *argv[]) {
             return;
         }
         logger->info("Database initialization completed in {} ms", startupTimer.restart());
+        const auto analyticsError = okj::analytics::startSession(database, openedAt);
+        analyticsSessionStarted = analyticsError.isEmpty();
+        if (!analyticsSessionStarted)
+            logger->warn("Could not start the Analytics session: {}", analyticsError.toStdString());
         mainWindow = std::make_unique<MainWindow>(database);
         logger->info("Main window initialization completed in {} ms", startupTimer.elapsed());
         splash.finishWhenReady(mainWindow.get());
@@ -335,9 +343,18 @@ int main(int argc, char *argv[]) {
     mediaInitialization.setFuture(initializeMediaAsync());
 
     const int exitCode = QApplication::exec();
+    const auto closedAt = QDateTime::currentDateTime();
     // Finish the worker before destroying QApplication, including an early quit.
     mediaInitialization.waitForFinished();
     if (!mainWindow && exitCode == 0)
         settings.setStartupOk(true);
+    // MainWindow drains confirmed plays before the database worker shuts down.
+    mainWindow.reset();
+    if (analyticsSessionStarted) {
+        auto database = QSqlDatabase::database();
+        const auto error = okj::analytics::finishSession(database, closedAt);
+        if (!error.isEmpty())
+            logger->warn("Could not close the Analytics session: {}", error.toStdString());
+    }
     return exitCode;
 }

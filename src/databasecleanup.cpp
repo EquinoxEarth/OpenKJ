@@ -33,7 +33,8 @@ okj::KaraokeLibraryClearResult okj::clearKaraokeLibrary(QSqlDatabase &database)
             !query.exec("DELETE FROM regularSongs") ||
             !query.exec("DELETE FROM rotationSingers") ||
             !query.exec("DELETE FROM regularSingers") ||
-            !query.exec("DELETE FROM dbSongs"))
+            !query.exec("DELETE FROM dbSongs") ||
+            !query.exec("DELETE FROM analyticsArchivedSongs"))
             return query.lastError().text();
         return QString{};
     });

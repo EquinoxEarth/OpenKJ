@@ -34,6 +34,7 @@
 #include "databasecleanup.h"
 #include "librarynormalizationscan.h"
 #include "librarytab.h"
+#include "analyticstab.h"
 #include "soundfxbutton.h"
 #include "src/models/tableviewtooltipfilter.h"
 #include "dbupdater.h"
@@ -480,6 +481,13 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
     ui->setupUi(this);
     m_libraryTab = new LibraryTab(m_database, m_settings, ui->tabWidget);
     ui->tabWidget->addTab(m_libraryTab, tr("Library"));
+    m_analyticsTab = new AnalyticsTab(m_database, ui->tabWidget);
+    ui->tabWidget->addTab(m_analyticsTab, tr("Analytics"));
+    connect(m_analyticsTab, &AnalyticsTab::activityCleared, this, [this] {
+        m_analyticsTrackPlaying = false;
+        m_analyticsPreviousEndedAt = {};
+        m_analyticsGapTimer.invalidate();
+    });
     const auto applyCompanyPriority = [this] {
         m_karaokeSongsModel.setCompanyPriority(m_libraryTab->companySortEnabled(), m_libraryTab->companyPriority());
     };
@@ -972,6 +980,7 @@ void MainWindow::setupConnections() {
         }
     });
     connect(&m_qModel, &TableModelQueueSongs::queueModified, &m_dlgRegularSingers, &DlgRegularSingers::regularsChanged);
+    connect(&m_qModel, &TableModelQueueSongs::queueModified, m_analyticsTab, &AnalyticsTab::refreshRotationReadiness);
     connect(&m_timerSlowUiUpdate, &QTimer::timeout, this, &MainWindow::updateRotationDuration);
     connect(&m_qModel, &TableModelQueueSongs::queueModified, [&]() {
         updateRotationDuration();
@@ -1298,6 +1307,7 @@ void MainWindow::initDatabaseWorker() {
 
     // Connection: Worker reads -> Models
     connect(m_dbWorker, &DatabaseWorker::rotationLoaded, &m_rotModel, &TableModelRotation::onRotationLoaded);
+    connect(m_dbWorker, &DatabaseWorker::rotationLoaded, m_analyticsTab, &AnalyticsTab::refreshRotationReadiness);
     connect(m_dbWorker, &DatabaseWorker::singerPauseFinished, this, [this](int singerId) {
         if (m_singerPausePending == singerId)
             m_singerPausePending = -1;
@@ -1341,6 +1351,8 @@ void MainWindow::initDatabaseWorker() {
             m_historySongsModel.loadSinger(historySinger);
         if (song.id > 0 && song.singerId == m_qModel.getSingerId())
             m_qModel.loadSinger(song.singerId);
+        if (m_analyticsTab->isVisible())
+            m_analyticsTab->refresh();
     });
 
     connect(m_dbWorker, &DatabaseWorker::writeFailed, this, [this](int singerId) {
@@ -1355,7 +1367,9 @@ void MainWindow::initDatabaseWorker() {
     connect(m_dbWorker, &DatabaseWorker::errorOccurred, this, reportDatabaseError);
     connect(&m_qModel, &TableModelQueueSongs::databaseWriteError, this, reportDatabaseError);
 
+    connect(&m_analyticsCheckpoint, &QTimer::timeout, m_dbWorker, &DatabaseWorker::checkpointAnalytics);
     m_dbThread->start();
+    m_analyticsCheckpoint.start(60'000);
 }
 
 
@@ -1512,6 +1526,11 @@ bool MainWindow::prepareKaraokeSelection(KaraokePlaybackRequest &request)
 
 void MainWindow::recordKaraokeStart(const KaraokePlaybackRequest &request)
 {
+    const auto previousEndedAt = std::exchange(m_analyticsPreviousEndedAt, QDateTime{});
+    const auto gapMs = m_analyticsGapTimer.isValid() ? std::optional{m_analyticsGapTimer.elapsed()}
+                                                    : std::nullopt;
+    m_analyticsGapTimer.invalidate();
+    m_analyticsTrackPlaying = request.trackSong;
     if (!request.trackSong)
         return;
 
@@ -1519,13 +1538,11 @@ void MainWindow::recordKaraokeStart(const KaraokePlaybackRequest &request)
     const auto singer = m_rotModel.getSinger(song.singerId);
     const bool saveHistory = singer.isValid() && (m_settings.treatAllSingersAsRegs() || singer.regular)
         && song.artist != "--Dropped Song--";
-    if (song.dbSongId > 0 || song.id > 0 || saveHistory) {
-        const auto historySinger = saveHistory ? singer.name : QString{};
-        const auto playedAt = QDateTime::currentDateTime();
-        QMetaObject::invokeMethod(m_dbWorker, [worker = m_dbWorker, song, historySinger, playedAt] {
-            worker->recordKaraokePlay(song, historySinger, playedAt);
-        }, Qt::QueuedConnection);
-    }
+    const auto historySinger = saveHistory ? singer.name : QString{};
+    const auto playedAt = QDateTime::currentDateTime();
+    QMetaObject::invokeMethod(m_dbWorker, [worker = m_dbWorker, song, historySinger, playedAt, gapMs, previousEndedAt] {
+        worker->recordKaraokePlay(song, historySinger, playedAt, gapMs, previousEndedAt);
+    }, Qt::QueuedConnection);
     m_rotModel.setCurrentSinger(singer.id);
     m_rotDelegate.setCurrentSinger(singer.id);
     if (singer.isValid()) {
@@ -1613,6 +1630,7 @@ void MainWindow::cancelKaraokePlayback()
 
 MainWindow::~MainWindow() {
     m_shuttingDown = true;
+    m_analyticsCheckpoint.stop();
     delete std::exchange(m_libraryTab, nullptr);
     stopLibraryNormalization();
     audioRecorder.stop();
@@ -1668,6 +1686,8 @@ void MainWindow::refreshLibrarySong(int songId) {
 }
 
 void MainWindow::databaseUpdated() {
+    if (m_analyticsTab->isVisible())
+        m_analyticsTab->refresh();
     m_karaokeSongsModel.loadData();
     search();
     autosizeViews();
@@ -1709,6 +1729,8 @@ void MainWindow::restartLazyDurationScan() {
 }
 
 void MainWindow::databaseCleared() {
+    if (m_analyticsTab->isVisible())
+        m_analyticsTab->refresh();
     m_lazyDurationUpdater->stopWork();
     m_karaokeSongsModel.loadData();
     requestsDialog->databaseUpdateComplete();
@@ -2108,6 +2130,7 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
         m_rotModel.setPlaybackActive(false);
         m_rotModel.setCurRemainSecs(0);
         m_playingQueueSongId = -1;
+        m_analyticsTab->setPlayingQueueId(0);
         audioRecorder.stop();
         if (discardKaraokeStart() && !m_pendingKaraokePlayback)
             restoreBreakMusicVolume();
@@ -2117,6 +2140,10 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
         if (!m_karaokePlaybackActive)
             return;
         m_karaokePlaybackActive = false;
+        if (std::exchange(m_analyticsTrackPlaying, false)) {
+            m_analyticsPreviousEndedAt = QDateTime::currentDateTime();
+            m_analyticsGapTimer.start();
+        }
         m_logger->info("{} KAudio entered StoppedState", m_loggingPrefix);
         setKaraokeNowPlaying(false);
         ui->labelElapsedTime->setText("0:00");
@@ -2184,6 +2211,7 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
         m_rotModel.setPlaybackActive(true);
         if (auto started = std::exchange(m_startingKaraokePlayback, std::nullopt)) {
             m_playingQueueSongId = started->song.id;
+            m_analyticsTab->setPlayingQueueId(m_playingQueueSongId);
             recordKaraokeStart(*started);
         }
         if (resumed)
@@ -3827,7 +3855,8 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
         autosizeBmViews();
         m_bNeedAutoSize = false;
         m_kNeedAutoSize = true;
-    } else if (ui->tabWidget->currentWidget() == m_libraryTab) {
+    } else if (ui->tabWidget->currentWidget() == m_libraryTab ||
+               ui->tabWidget->currentWidget() == m_analyticsTab) {
         m_bNeedAutoSize = true;
         m_kNeedAutoSize = true;
     }
@@ -3838,6 +3867,8 @@ void MainWindow::tabWidgetCurrentChanged(const int &index) {
     if (m_shuttingDown)
         return;
     auto *page = ui->tabWidget->widget(index);
+    if (page == m_analyticsTab)
+        m_analyticsTab->refresh();
     if (m_bNeedAutoSize && page == ui->tab_2) {
         autosizeBmViews();
         m_bNeedAutoSize = false;

@@ -1218,11 +1218,8 @@ void MainWindow::setupSoundsPanel()
     const bool expanded = m_settings.showMainWindowSoundClips();
     setExpanded(expanded);
     ui->buttonSoundsPanel->setChecked(expanded);
-    ui->actionSound_Clips->setChecked(expanded);
     connect(ui->buttonSoundsPanel, &QToolButton::toggled, this, setExpanded);
     connect(ui->buttonSoundsPanel, &QToolButton::toggled, &m_settings, &Settings::setShowMainWindowSoundClips);
-    connect(ui->buttonSoundsPanel, &QToolButton::toggled, ui->actionSound_Clips, &QAction::setChecked);
-    connect(ui->actionSound_Clips, &QAction::toggled, ui->buttonSoundsPanel, &QToolButton::setChecked);
 
     ui->sliderSfxPos->setTracking(false);
     ui->sliderSfxPos->setSingleStep(250);

@@ -3776,7 +3776,6 @@ QPushButton:default {
     <addaction name="actionVideo_Output_2"/>
     <addaction name="actionNow_Playing"/>
     <addaction name="actionMultiplex_Controls"/>
-    <addaction name="actionSound_Clips"/>
     <addaction name="menuVideo_Output_Size"/>
    </widget>
    <widget class="QMenu" name="menuTesting">
@@ -3942,17 +3941,6 @@ QPushButton:default {
    </property>
    <property name="text">
     <string>Now Playing</string>
-   </property>
-  </action>
-  <action name="actionSound_Clips">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="checked">
-    <bool>false</bool>
-   </property>
-   <property name="text">
-    <string>Sounds</string>
    </property>
   </action>
   <action name="actionVideoSmall">

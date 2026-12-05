@@ -192,7 +192,7 @@ set(SOURCE_FILES
         src/karaokefilepatternresolver.cpp
         src/custompattern.cpp
         src/dlgeditsong.cpp
-        src/soundfxbutton.cpp
+        src/soundsgrid.cpp
         src/runguard/runguard.cpp
         src/durationlazyupdater.cpp
         src/idledetect.cpp
@@ -265,7 +265,7 @@ set(SOURCE_FILES
         src/karaokefilepatternresolver.h
         src/custompattern.h
         src/dlgeditsong.h
-        src/soundfxbutton.h
+        src/soundsgrid.h
         src/runguard/runguard.h
         src/models/tableviewtooltipfilter.h
         src/durationlazyupdater.h

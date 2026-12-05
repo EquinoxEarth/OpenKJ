@@ -60,6 +60,7 @@
 class QMessageBox;
 class LibraryTab;
 class AnalyticsTab;
+class SoundsGrid;
 
 namespace Ui {
     class MainWindow;
@@ -93,7 +94,9 @@ private:
     QString m_curArtist;
     QString m_curTitle;
     QString m_kAANextSongPath;
-    SfxEntry m_lastRtClickedSfxBtn;
+    SoundsGrid *m_soundsGrid{};
+    SfxEntryList m_sounds;
+    int m_playingSoundRow{-1};
     QSqlDatabase m_database;
     LibraryTab *m_libraryTab{};
     AnalyticsTab *m_analyticsTab{};
@@ -235,6 +238,9 @@ private:
     void setupShortcuts();
     void setupConnections();
     void setupBreakMusicPanel();
+    void setupSoundsPanel();
+    void refreshSoundOutputs();
+    void saveSounds();
     void loadSettings();
     void updateMainWindowVideoPreview(bool visible);
     void setBmPlayingTitle(const QString &title);
@@ -249,8 +255,10 @@ private:
     void moveLibraryTrackToTrash(int songId, QString path);
     void bmAddPlaylist(const QString& title);
     bool bmPlaylistExists(const QString& name);
-    void addSfxButton(const QString &filename, const QString &label, bool reset = false);
-    void refreshSfxButtons();
+    void playSound(int row);
+    void renameSound(int row);
+    void removeSound(int row);
+    void moveSound(int from, int to);
 
 public:
     explicit MainWindow(const QSqlDatabase &database, QWidget *parent = nullptr);
@@ -287,7 +295,6 @@ private slots:
     void tableViewDBContextMenuRequested(const QPoint &pos);
     void tableViewRotationContextMenuRequested(const QPoint &pos);
     void tableViewQueueContextMenuRequested(const QPoint &pos);
-    void sfxButtonContextMenuRequested(const QPoint &pos);
     void renameSinger();
     void sliderProgressPressed();
     void sliderProgressReleased();
@@ -348,10 +355,8 @@ private slots:
     void moveSelectedBreakPlaylistRows(int beforeRow);
     void sliderBmPositionPressed();
     void sliderBmPositionReleased();
-    void sfxButtonPressed();
-    void addSfxButtonPressed();
+    void addSound();
     void stopSfxPlayback();
-    void removeSfxButton();
     static void showAlert(const QString &title, const QString &message);
     void updateRotationDuration();
     void rotationSelectionChanged();
@@ -369,7 +374,6 @@ private slots:
     void btnPlDownClicked();
     void btnPlBottomClicked();
     void btnBmPlRandomizeClicked();
-    void actionSoundClipsTriggered(const bool &checked);
     void actionNowPlayingTriggered(const bool &checked);
     void actionVideoSmallTriggered();
     void actionVideoMediumTriggered();

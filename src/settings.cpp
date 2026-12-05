@@ -1261,6 +1261,17 @@ void Settings::setAudioVolume(int volume)
     settings->setValue("audioVolume", volume);
 }
 
+int Settings::sfxVolume()
+{
+    // Sounds previously used the karaoke volume.
+    return settings->value("sfxVolume", audioVolume()).toInt();
+}
+
+void Settings::setSfxVolume(int volume)
+{
+    settings->setValue("sfxVolume", volume);
+}
+
 QString Settings::cdgDisplayBackgroundImage()
 {
     return settings->value("cdgDisplayBackgroundImage", QString()).toString();
@@ -1369,6 +1380,16 @@ void Settings::setAudioOutputDevice(QString device)
 void Settings::setAudioOutputDeviceBm(QString device)
 {
     settings->setValue("audioOutputDeviceBm", device);
+}
+
+QString Settings::audioOutputDeviceSfx()
+{
+    return settings->value("audioOutputDeviceSfx", QStringLiteral("Default")).toString();
+}
+
+void Settings::setAudioOutputDeviceSfx(const QString &device)
+{
+    settings->setValue("audioOutputDeviceSfx", device);
 }
 
 QString Settings::previewAudioOutputDevice()
@@ -2013,11 +2034,11 @@ bool Settings::dbDirectoryWatchEnabled()
 
 SfxEntryList Settings::getSfxEntries()
 {
-    QStringList buttons = settings->value("sfxEntryButtons", QStringList()).toStringList();
-    QStringList paths = settings->value("sfxEntryPaths", QStringList()).toStringList();
+    const auto buttons = settings->value("sfxEntryButtons").toStringList();
+    const auto paths = settings->value("sfxEntryPaths").toStringList();
     SfxEntryList list;
-    for (int i=0; i < buttons.size(); i++)
-    {
+    const auto count = qMin(buttons.size(), paths.size());
+    for (qsizetype i = 0; i < count; ++i) {
         SfxEntry entry;
         entry.name = buttons.at(i);
         entry.path = paths.at(i);
@@ -2026,22 +2047,14 @@ SfxEntryList Settings::getSfxEntries()
     return list;
 }
 
-void Settings::addSfxEntry(SfxEntry entry)
-{
-    SfxEntryList list = getSfxEntries();
-    list.append(entry);
-    setSfxEntries(list);
-}
-
-void Settings::setSfxEntries(SfxEntryList entries)
+void Settings::setSfxEntries(const SfxEntryList &entries)
 {
     QStringList buttons;
     QStringList paths;
-    foreach (SfxEntry entry, entries) {
-       buttons.append(entry.name);
-       paths.append(entry.path);
+    for (const auto &entry : entries) {
+        buttons.append(entry.name);
+        paths.append(entry.path);
     }
-    QVariant v = QVariant::fromValue(entries).toList();
     settings->setValue("sfxEntryButtons", buttons);
     settings->setValue("sfxEntryPaths", paths);
 }

@@ -215,6 +215,8 @@ public:
     void setAudioUseFaderBm(bool fader);
     int audioVolume();
     void setAudioVolume(int volume);
+    int sfxVolume();
+    void setSfxVolume(int volume);
     QString cdgDisplayBackgroundImage();
     void setCdgDisplayBackgroundImage(QString imageFile);
     BgMode bgMode();
@@ -236,6 +238,8 @@ public:
     QString effectiveAudioOutputDeviceBm();
     void setAudioOutputDevice(QString device);
     void setAudioOutputDeviceBm(QString device);
+    QString audioOutputDeviceSfx();
+    void setAudioOutputDeviceSfx(const QString &device);
     QString previewAudioOutputDevice();
     void setPreviewAudioOutputDevice(const QString &device);
     bool previewStartsMuted();
@@ -321,8 +325,7 @@ public:
     const QPoint durationPosition();
     bool dbDirectoryWatchEnabled();
     SfxEntryList getSfxEntries();
-    void addSfxEntry(SfxEntry entry);
-    void setSfxEntries(SfxEntryList entries);
+    void setSfxEntries(const SfxEntryList &entries);
     [[nodiscard]] int estimationSingerPad() const;
     void setEstimationSingerPad(int secs);
     [[nodiscard]] int estimationEmptySongLength() const;

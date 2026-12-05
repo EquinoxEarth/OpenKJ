@@ -8,6 +8,7 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QSignalBlocker>
+#include <QStandardItemModel>
 #include <QStatusBar>
 #include <limits>
 #include <QElapsedTimer>
@@ -16,6 +17,7 @@
 #include <QMenu>
 #include <QInputDialog>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QDir>
 #include <QImageReader>
 #include <QDesktopServices>
@@ -25,6 +27,7 @@
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QListWidget>
+#include <QMediaDevices>
 #include <QVBoxLayout>
 #include <algorithm>
 #include "mzarchive.h"
@@ -35,7 +38,7 @@
 #include "librarynormalizationscan.h"
 #include "librarytab.h"
 #include "analyticstab.h"
-#include "soundfxbutton.h"
+#include "soundsgrid.h"
 #include "src/models/tableviewtooltipfilter.h"
 #include "dbupdater.h"
 #include "okjutil.h"
@@ -54,7 +57,7 @@
 #endif
 
 namespace {
-QString breakMusicIconDirectory(const QWidget &button)
+QString mediaControlIconDirectory(const QWidget &button)
 {
     const auto &palette = button.palette();
     const bool lightIcons = palette.color(QPalette::Active, QPalette::ButtonText).lightness() >
@@ -62,43 +65,6 @@ QString breakMusicIconDirectory(const QWidget &button)
     return lightIcons ? QStringLiteral(":/theme/Icons/okjbreeze-dark/actions/22/")
                       : QStringLiteral(":/theme/Icons/okjbreeze/actions/22/");
 }
-}
-
-#pragma clang diagnostic push
-#pragma ide diagnostic ignored "OCDFAInspection"
-void MainWindow::addSfxButton(const QString &filename, const QString &label, bool reset) {
-    static int numButtons = 0;
-    if (reset)
-        numButtons = 0;
-    int col{0};
-    if (numButtons % 2)
-        col = 1;
-    int row = numButtons / 2;
-    auto button = new SoundFxButton(filename, label);
-    ui->sfxButtonGrid->addWidget(button, row, col);
-    connect(button, &SoundFxButton::clicked, this, &MainWindow::sfxButtonPressed);
-    connect(button, &SoundFxButton::customContextMenuRequested, this,
-            &MainWindow::sfxButtonContextMenuRequested);
-    numButtons++;
-}
-#pragma clang diagnostic pop
-
-void MainWindow::refreshSfxButtons() {
-    QLayoutItem *item;
-    while ((item = ui->sfxButtonGrid->takeAt(0)) != nullptr) {
-        delete item->widget();
-        delete item;
-    }
-    SfxEntryList list = m_settings.getSfxEntries();
-    bool first = true;
-    for (const auto &entry : list) {
-        if (first) {
-            first = false;
-            addSfxButton(entry.path, entry.name, true);
-            continue;
-        }
-        addSfxButton(entry.path, entry.name);
-    }
 }
 
 void MainWindow::updateIcons() {
@@ -125,12 +91,13 @@ void MainWindow::updateIcons() {
     ui->labelVolume->setPixmap(volumeIcon);
     ui->labelVolumeBm->setPixmap(volumeIcon);
     ui->labelQuickBmVolume->setPixmap(volumeIcon);
+    ui->labelSfxVolume->setPixmap(volumeIcon);
     ui->pushButtonTempoDn->setIcon(QIcon(thm + "actions/22/downindicator.svg"));
     ui->pushButtonTempoUp->setIcon(QIcon(thm + "actions/22/upindicator.svg"));
     ui->pushButtonKeyDn->setIcon(QIcon(thm + "actions/22/downindicator.svg"));
     ui->pushButtonKeyUp->setIcon(QIcon(thm + "actions/22/upindicator.svg"));
-    ui->btnSfxStop->setIcon(QIcon(thm + "actions/22/media-playback-stop.svg"));
-    const auto bmIcons = breakMusicIconDirectory(*ui->buttonBmPause);
+    ui->btnSfxStop->setIcon(QIcon(mediaControlIconDirectory(*ui->btnSfxStop) + "media-playback-stop.svg"));
+    const auto bmIcons = mediaControlIconDirectory(*ui->buttonBmPause);
     ui->buttonBmPause->setIcon(QIcon(bmIcons + "media-playback-pause.svg"));
     ui->buttonBmStop->setIcon(QIcon(bmIcons + "media-playback-stop.svg"));
     ui->buttonBmNext->setIcon(QIcon(bmIcons + "media-skip-forward.svg"));
@@ -690,6 +657,7 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
     m_settings.setStartupOk(true);
     m_mediaBackendBm.stop(true);
 
+    setupSoundsPanel();
     loadSettings();
     setupShortcuts();
     setupConnections();
@@ -751,27 +719,10 @@ void MainWindow::loadSettings() {
     ui->labelArtist->setScrollOnOverflow(true);
     setKaraokeNowPlaying(false);
     ui->nowPlayingCaption->setVisible(m_settings.showMainWindowNowPlaying());
-    ui->groupBoxSoundClips->setVisible(m_settings.showMainWindowSoundClips());
-    if (m_settings.showMainWindowSoundClips()) {
-        ui->groupBoxSoundClips->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        ui->scrollAreaSoundClips->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        ui->scrollAreaWidgetContents->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        ui->verticalSpacerRtPanel->changeSize(0, 20, QSizePolicy::Ignored, QSizePolicy::Ignored);
-        ui->groupBoxSoundClips->setVisible(true);
-    } else {
-        ui->groupBoxSoundClips->setVisible(false);
-        ui->groupBoxSoundClips->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
-        ui->verticalSpacerRtPanel->changeSize(0, 20, QSizePolicy::Ignored, QSizePolicy::Expanding);
-    }
-    SfxEntryList list = m_settings.getSfxEntries();
-    foreach (SfxEntry entry, list) {
-        addSfxButton(entry.path, entry.name);
-    }
     m_rotModel.setCurrentSinger(m_settings.currentRotationPosition());
     m_rotDelegate.setCurrentSinger(m_settings.currentRotationPosition());
     updateMainWindowVideoPreview(m_settings.showMainWindowVideo());
     ui->actionNow_Playing->setChecked(m_settings.showMainWindowNowPlaying());
-    ui->actionSound_Clips->setChecked(m_settings.showMainWindowSoundClips());
     ui->actionVideo_Output_2->setChecked(m_settings.showMainWindowVideo());
     ui->actionMultiplex_Controls->setChecked(m_settings.showMplxControls());
     ui->widgetMplxControls->setVisible(m_settings.showMplxControls());
@@ -901,9 +852,6 @@ void MainWindow::setupConnections() {
         m_bmHasActiveVideo = isActive;
         hasActiveVideoChanged();
     });
-    connect(&m_mediaBackendSfx, &MediaBackend::positionChanged, this, &MainWindow::sfxAudioBackend_positionChanged);
-    connect(&m_mediaBackendSfx, &MediaBackend::durationChanged, this, &MainWindow::sfxAudioBackend_durationChanged);
-    connect(&m_mediaBackendSfx, &MediaBackend::stateChanged, this, &MainWindow::sfxAudioBackend_stateChanged);
     connect(&m_rotModel, &TableModelRotation::rotationModified, this, &MainWindow::rotationDataChanged, Qt::QueuedConnection);
     connect(m_songShop.get(), &SongShop::karaokeSongDownloaded, dbDialog.get(), &DlgDatabase::singleSongAdd);
     connect(ui->pushButtonTempoDn, &QPushButton::clicked, ui->spinBoxTempo, &QSpinBox::stepDown);
@@ -1126,8 +1074,6 @@ void MainWindow::setupConnections() {
     connect(ui->tabWidget, &QTabWidget::currentChanged, this, &MainWindow::tabWidgetCurrentChanged);
     connect(ui->sliderBmPosition, &QSlider::sliderPressed, this, &MainWindow::sliderBmPositionPressed);
     connect(ui->sliderBmPosition, &QSlider::sliderReleased, this, &MainWindow::sliderBmPositionReleased);
-    connect(ui->btnAddSfx, &QPushButton::clicked, this, &MainWindow::addSfxButtonPressed);
-    connect(ui->btnSfxStop, &QPushButton::clicked, this, &MainWindow::stopSfxPlayback);
     connect(ui->lineEditBmSearch, &QLineEdit::textChanged, this, &MainWindow::lineEditBmSearchChanged);
     connect(ui->btnRotUp, &QPushButton::clicked, this, &MainWindow::btnRotUpClicked);
     connect(ui->btnRotTop, &QPushButton::clicked, this, &MainWindow::btnRotTopClicked);
@@ -1142,7 +1088,6 @@ void MainWindow::setupConnections() {
     connect(ui->btnPlDown, &QPushButton::clicked, this, &MainWindow::btnPlDownClicked);
     connect(ui->btnPlBottom, &QPushButton::clicked, this, &MainWindow::btnPlBottomClicked);
     connect(ui->btnBmPlRandomize, &QPushButton::clicked, this, &MainWindow::btnBmPlRandomizeClicked);
-    connect(ui->actionSound_Clips, &QAction::triggered, this, &MainWindow::actionSoundClipsTriggered);
     connect(ui->actionNow_Playing, &QAction::triggered, this, &MainWindow::actionNowPlayingTriggered);
     connect(ui->actionVideoLarge, &QAction::triggered, this, &MainWindow::actionVideoLargeTriggered);
     connect(ui->actionVideoSmall, &QAction::triggered, this, &MainWindow::actionVideoSmallTriggered);
@@ -1225,6 +1170,98 @@ void MainWindow::setupBreakMusicPanel()
     connect(&m_tableModelPlaylistSongs, &QAbstractItemModel::rowsRemoved,
             this, &MainWindow::updateBreakMusicControls);
     updateBreakMusicControls();
+}
+
+void MainWindow::setupSoundsPanel()
+{
+    ui->soundsPage->setBackgroundRole(QPalette::AlternateBase);
+    m_soundsGrid = new SoundsGrid(ui->soundsPage);
+    ui->soundsCollectionLayout->addWidget(m_soundsGrid);
+    m_sounds = m_settings.getSfxEntries();
+    m_soundsGrid->setEntries(m_sounds);
+    ui->btnEditSfx->setEnabled(!m_sounds.isEmpty());
+    connect(m_soundsGrid, &SoundsGrid::playRequested, this, &MainWindow::playSound);
+    connect(m_soundsGrid, &SoundsGrid::renameRequested, this, &MainWindow::renameSound);
+    connect(m_soundsGrid, &SoundsGrid::removeRequested, this, &MainWindow::removeSound);
+    connect(m_soundsGrid, &SoundsGrid::moveRequested, this, &MainWindow::moveSound);
+    connect(ui->btnAddSfx, &QToolButton::clicked, this, &MainWindow::addSound);
+    connect(ui->btnEditSfx, &QToolButton::toggled, this, [this](bool editing) {
+        m_soundsGrid->setEditing(editing);
+        ui->btnEditSfx->setText(editing ? tr("Done") : tr("Edit"));
+    });
+
+    ui->sliderSfxVolume->setValue(m_settings.sfxVolume());
+    m_mediaBackendSfx.setVolume(ui->sliderSfxVolume->value());
+    connect(ui->sliderSfxVolume, &QSlider::valueChanged, &m_mediaBackendSfx, &MediaBackend::setVolume);
+
+    connect(ui->comboBoxSfxOutput, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index < 0)
+            return;
+        const auto device = ui->comboBoxSfxOutput->itemData(index).toString();
+        m_settings.setAudioOutputDeviceSfx(device);
+        m_mediaBackendSfx.setAudioOutputDevice(device);
+    });
+    auto *devices = new QMediaDevices(this);
+    connect(devices, &QMediaDevices::audioOutputsChanged, this, [this] {
+        if (ui->buttonSoundsPanel->isChecked())
+            refreshSoundOutputs();
+    });
+
+    const auto setExpanded = [this](bool expanded) {
+        ui->soundsPanel->setVisible(expanded);
+        ui->buttonSoundsPanel->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        if (expanded)
+            refreshSoundOutputs();
+        else
+            ui->btnEditSfx->setChecked(false);
+    };
+    const bool expanded = m_settings.showMainWindowSoundClips();
+    setExpanded(expanded);
+    ui->buttonSoundsPanel->setChecked(expanded);
+    ui->actionSound_Clips->setChecked(expanded);
+    connect(ui->buttonSoundsPanel, &QToolButton::toggled, this, setExpanded);
+    connect(ui->buttonSoundsPanel, &QToolButton::toggled, &m_settings, &Settings::setShowMainWindowSoundClips);
+    connect(ui->buttonSoundsPanel, &QToolButton::toggled, ui->actionSound_Clips, &QAction::setChecked);
+    connect(ui->actionSound_Clips, &QAction::toggled, ui->buttonSoundsPanel, &QToolButton::setChecked);
+
+    ui->sliderSfxPos->setTracking(false);
+    ui->sliderSfxPos->setSingleStep(250);
+    ui->sliderSfxPos->setPageStep(1000);
+    ui->sliderSfxPos->setEnabled(false);
+    ui->btnSfxStop->setEnabled(false);
+    connect(ui->sliderSfxPos, &QSlider::valueChanged, this, [this](int position) {
+        m_mediaBackendSfx.setPosition(position);
+    });
+    connect(ui->btnSfxStop, &QPushButton::clicked, this, &MainWindow::stopSfxPlayback);
+    connect(&m_mediaBackendSfx, &MediaBackend::positionChanged, this, &MainWindow::sfxAudioBackend_positionChanged);
+    connect(&m_mediaBackendSfx, &MediaBackend::durationChanged, this, &MainWindow::sfxAudioBackend_durationChanged);
+    connect(&m_mediaBackendSfx, &MediaBackend::stateChanged, this, &MainWindow::sfxAudioBackend_stateChanged);
+    connect(&m_mediaBackendSfx, &MediaBackend::audioError, this, [this](const QString &message) {
+        if (!m_shuttingDown)
+            ui->statusBar->showMessage(tr("Sound playback failed: %1").arg(message), 10000);
+    });
+}
+
+void MainWindow::refreshSoundOutputs()
+{
+    const QSignalBlocker blocker(ui->comboBoxSfxOutput);
+    const auto savedDevice = m_settings.audioOutputDeviceSfx();
+    const auto devices = MediaBackend::getOutputDevices();
+    const bool available = devices.contains(savedDevice);
+    m_mediaBackendSfx.setAudioOutputDevice(available ? savedDevice : QStringLiteral("Default"));
+    ui->comboBoxSfxOutput->clear();
+    for (const auto &device : devices) {
+        const auto label = device == QStringLiteral("Default") ? tr("Default") : device;
+        ui->comboBoxSfxOutput->addItem(label, device);
+    }
+    if (!available && !savedDevice.isEmpty()) {
+        ui->comboBoxSfxOutput->addItem(tr("%1 (Unavailable)").arg(savedDevice), savedDevice);
+        auto *model = static_cast<QStandardItemModel *>(ui->comboBoxSfxOutput->model());
+        auto *item = model->item(ui->comboBoxSfxOutput->count() - 1);
+        item->setEnabled(false);
+        item->setToolTip(tr("Using the system default while this device is unavailable."));
+    }
+    ui->comboBoxSfxOutput->setCurrentIndex(qMax(0, ui->comboBoxSfxOutput->findData(savedDevice)));
 }
 
 void MainWindow::rotationSelectionChanged()
@@ -1649,6 +1686,7 @@ MainWindow::~MainWindow() {
     cancelKaraokePlayback();
     m_mediaBackendKar.stop(true);
     m_mediaBackendBm.stop(true);
+    stopSfxPlayback();
     m_normalizationPool.waitForDone();
     if (m_dbThread) {
         // Save confirmed plays already queued on the worker before stopping its event loop.
@@ -1664,7 +1702,9 @@ MainWindow::~MainWindow() {
     m_lazyDurationUpdater->stopWork();
     m_settings.bmSetVolume(ui->sliderBmVolume->value());
     m_settings.setAudioVolume(ui->sliderVolume->value());
-    m_logger->info("{} Saving volumes - K: {} BM {}", m_loggingPrefix, m_settings.audioVolume(), m_settings.bmVolume());
+    m_settings.setSfxVolume(ui->sliderSfxVolume->value());
+    m_logger->info("{} Saving volumes - K: {} BM: {} SFX: {}", m_loggingPrefix,
+                   m_settings.audioVolume(), m_settings.bmVolume(), m_settings.sfxVolume());
     m_logger->info("{} Saving window and widget sizing and positioning info", m_loggingPrefix);
     m_settings.saveSplitterState(ui->splitter);
     m_settings.saveSplitterState(ui->splitter_2);
@@ -2241,21 +2281,34 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
     rotationDataChanged();
 }
 
-void MainWindow::sfxAudioBackend_positionChanged(const qint64 &position) {
-    ui->sliderSfxPos->setValue((int) position);
+void MainWindow::sfxAudioBackend_positionChanged(const qint64 &position)
+{
+    if (ui->sliderSfxPos->isSliderDown())
+        return;
+    const QSignalBlocker blocker(ui->sliderSfxPos);
+    ui->sliderSfxPos->setValue(static_cast<int>(std::clamp<qint64>(position, 0, ui->sliderSfxPos->maximum())));
 }
 
-void MainWindow::sfxAudioBackend_durationChanged(const qint64 &duration) {
-    ui->sliderSfxPos->setMaximum((int) duration);
+void MainWindow::sfxAudioBackend_durationChanged(const qint64 &duration)
+{
+    const QSignalBlocker blocker(ui->sliderSfxPos);
+    const int maximum = static_cast<int>(std::clamp<qint64>(duration, 0, std::numeric_limits<int>::max()));
+    ui->sliderSfxPos->setMaximum(maximum);
+    ui->sliderSfxPos->setEnabled(maximum > 0 && m_playingSoundRow >= 0);
 }
 
-void MainWindow::sfxAudioBackend_stateChanged(const MediaBackend::State &state) {
+void MainWindow::sfxAudioBackend_stateChanged(const MediaBackend::State &state)
+{
     if (state == MediaBackend::EndOfMediaState) {
-        ui->sliderSfxPos->setValue(0);
-        m_mediaBackendSfx.stop();
+        stopSfxPlayback();
+    } else if (state == MediaBackend::StoppedState || state == MediaBackend::UnknownState) {
+        m_playingSoundRow = -1;
+        m_soundsGrid->setPlayingRow(-1);
+        ui->btnSfxStop->setEnabled(false);
+        sfxAudioBackend_durationChanged(0);
+    } else if (state == MediaBackend::PlayingState) {
+        sfxAudioBackend_durationChanged(m_mediaBackendSfx.duration());
     }
-    if (state == MediaBackend::StoppedState || state == MediaBackend::UnknownState)
-        ui->sliderSfxPos->setValue(0);
 }
 
 void MainWindow::hasActiveVideoChanged() {
@@ -2511,15 +2564,6 @@ void MainWindow::showPausedSingers()
     refresh();
     dialog->resize(360, 250);
     dialog->show();
-}
-
-void MainWindow::sfxButtonContextMenuRequested([[maybe_unused]]const QPoint &pos) {
-    auto *btn = (SoundFxButton *) sender();
-    m_lastRtClickedSfxBtn.path = btn->buttonData().toString();
-    m_lastRtClickedSfxBtn.name = btn->text();
-    QMenu contextMenu(this);
-    contextMenu.addAction("Remove", this, &MainWindow::removeSfxButton);
-    contextMenu.exec(QCursor::pos());
 }
 
 void MainWindow::renameSinger() {
@@ -3094,7 +3138,7 @@ void MainWindow::updateBreakMusicControls()
     ui->buttonQuickBmPlayPause->setEnabled(active || hasPlaylistSongs);
     const auto playPauseIcon = playing ? QStringLiteral("media-playback-pause.svg")
                                        : QStringLiteral("media-playback-start.svg");
-    ui->buttonQuickBmPlayPause->setIcon(QIcon(breakMusicIconDirectory(*ui->buttonQuickBmPlayPause) + playPauseIcon));
+    ui->buttonQuickBmPlayPause->setIcon(QIcon(mediaControlIconDirectory(*ui->buttonQuickBmPlayPause) + playPauseIcon));
     const auto playPauseText = playing ? tr("Pause Break Music")
                                       : paused ? tr("Resume Break Music") : tr("Play Break Music");
     ui->buttonQuickBmPlayPause->setToolTip(playPauseText);
@@ -3908,61 +3952,101 @@ void MainWindow::sliderBmPositionReleased() {
     m_logger->trace("{} BM slider up.  Position: {}", m_loggingPrefix, ui->sliderBmPosition->value());
 }
 
-void MainWindow::sfxButtonPressed() {
-    auto *btn = (SoundFxButton *) sender();
-    m_mediaBackendSfx.setMedia(btn->buttonData().toString());
-    m_mediaBackendSfx.setVolume(ui->sliderVolume->value());
+void MainWindow::playSound(int row)
+{
+    if (row < 0 || row >= m_sounds.size())
+        return;
+    const auto &sound = m_sounds.at(row);
+    const QFileInfo file(sound.path);
+    if (!file.isFile() || !file.isReadable()) {
+        ui->statusBar->showMessage(tr("Sound file is unavailable: %1").arg(sound.name), 10000);
+        return;
+    }
+    m_mediaBackendSfx.setMedia(sound.path);
+    m_playingSoundRow = row;
+    m_soundsGrid->setPlayingRow(row);
+    ui->btnSfxStop->setEnabled(true);
     m_mediaBackendSfx.play();
 }
 
-void MainWindow::addSfxButtonPressed() {
+void MainWindow::addSound()
+{
+    QFileDialog::Options options;
 #ifdef Q_OS_LINUX
-    QString path = QFileDialog::getOpenFileName(
-            this,
-            "Select audio file",
-            QStandardPaths::standardLocations(QStandardPaths::MusicLocation).at(0),
-            "Audio (*.mp3 *.ogg *.wav *.wma)",
-            nullptr,
-            QFileDialog::DontUseNativeDialog
-    );
-#else
-    QString path = QFileDialog::getOpenFileName(
-            this,
-            "Select audio file",
-            QStandardPaths::standardLocations(QStandardPaths::MusicLocation).at(0),
-            "Audio (*.mp3 *.ogg *.wav *.wma)",
-            nullptr
-    );
+    options |= QFileDialog::DontUseNativeDialog;
 #endif
-    if (path != "") {
-        bool ok;
-        QString btnLabel = QInputDialog::getText(this, tr("Button Text"), tr("Enter button text:"), QLineEdit::Normal,
-                                             QString(), &ok);
-        if (!ok || btnLabel.isEmpty())
-            return;
-        SfxEntry entry;
-        entry.name = btnLabel;
-        entry.path = path;
-        m_settings.addSfxEntry(entry);
-        addSfxButton(path, btnLabel);
-    }
+    const auto path = QFileDialog::getOpenFileName(this, tr("Add Sound"),
+        QStandardPaths::writableLocation(QStandardPaths::MusicLocation),
+        tr("Audio files (*.mp3 *.ogg *.wav *.wma)"), nullptr, options);
+    if (path.isEmpty())
+        return;
 
+    bool accepted = false;
+    const auto name = QInputDialog::getText(this, tr("Name Sound"), tr("Sound name:"), QLineEdit::Normal,
+                                          QFileInfo(path).completeBaseName(), &accepted).trimmed();
+    if (!accepted || name.isEmpty())
+        return;
+
+    SfxEntry sound;
+    sound.name = name;
+    sound.path = path;
+    m_sounds.append(sound);
+    saveSounds();
 }
 
-void MainWindow::stopSfxPlayback() {
+void MainWindow::stopSfxPlayback()
+{
     m_mediaBackendSfx.stop(true);
 }
 
-void MainWindow::removeSfxButton() {
-    SfxEntryList entries = m_settings.getSfxEntries();
-    SfxEntryList newEntries;
-            foreach (SfxEntry entry, entries) {
-            if (entry.name == m_lastRtClickedSfxBtn.name && entry.path == m_lastRtClickedSfxBtn.path)
-                continue;
-            newEntries.push_back(entry);
-        }
-    m_settings.setSfxEntries(newEntries);
-    refreshSfxButtons();
+void MainWindow::renameSound(int row)
+{
+    if (row < 0 || row >= m_sounds.size())
+        return;
+    const auto previousName = m_sounds.at(row).name;
+    bool accepted = false;
+    const auto name = QInputDialog::getText(this, tr("Rename Sound"), tr("Sound name:"), QLineEdit::Normal,
+                                          previousName, &accepted).trimmed();
+    if (!accepted || name.isEmpty() || name == previousName)
+        return;
+    m_sounds[row].name = name;
+    saveSounds();
+}
+
+void MainWindow::removeSound(int row)
+{
+    if (row < 0 || row >= m_sounds.size())
+        return;
+    if (row == m_playingSoundRow)
+        stopSfxPlayback();
+    else if (row < m_playingSoundRow)
+        --m_playingSoundRow;
+    m_sounds.removeAt(row);
+    saveSounds();
+}
+
+void MainWindow::moveSound(int from, int to)
+{
+    if (from < 0 || from >= m_sounds.size() || to < 0 || to >= m_sounds.size() || from == to)
+        return;
+    if (m_playingSoundRow == from)
+        m_playingSoundRow = to;
+    else if (from < m_playingSoundRow && m_playingSoundRow <= to)
+        --m_playingSoundRow;
+    else if (to <= m_playingSoundRow && m_playingSoundRow < from)
+        ++m_playingSoundRow;
+    m_sounds.move(from, to);
+    saveSounds();
+}
+
+void MainWindow::saveSounds()
+{
+    m_settings.setSfxEntries(m_sounds);
+    m_soundsGrid->setEntries(m_sounds);
+    m_soundsGrid->setPlayingRow(m_playingSoundRow);
+    if (m_sounds.isEmpty())
+        ui->btnEditSfx->setChecked(false);
+    ui->btnEditSfx->setEnabled(!m_sounds.isEmpty());
 }
 
 void MainWindow::showAlert(const QString &title, const QString &message) {
@@ -4335,20 +4419,6 @@ void MainWindow::btnPlBottomClicked()
     moveSelectedBreakPlaylistRows(m_tableModelPlaylistSongs.rowCount());
 }
 
-void MainWindow::actionSoundClipsTriggered(const bool &checked) {
-    if (checked) {
-        ui->groupBoxSoundClips->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        ui->scrollAreaSoundClips->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        ui->scrollAreaWidgetContents->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        ui->verticalSpacerRtPanel->changeSize(0, 20, QSizePolicy::Ignored, QSizePolicy::Ignored);
-    } else {
-        ui->groupBoxSoundClips->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
-        ui->verticalSpacerRtPanel->changeSize(0, 20, QSizePolicy::Ignored, QSizePolicy::Expanding);
-    }
-    ui->groupBoxSoundClips->setVisible(checked);
-    m_settings.setShowMainWindowSoundClips(checked);
-}
-
 void MainWindow::actionNowPlayingTriggered(const bool &checked) {
     ui->nowPlayingCaption->setVisible(checked);
     m_settings.setShowMainWindowNowPlaying(checked);
@@ -4362,6 +4432,7 @@ void MainWindow::actionVideoSmallTriggered() {
     ui->mediaFrame->setMaximumWidth(300);
     ui->mediaFrame->setMinimumWidth(300);
     m_settings.setMainWindowVideoSize(Settings::Small);
+    m_soundsGrid->setColumnCount(2);
     if (auto *eqPanel = findChild<DlgEq *>(QStringLiteral("equalizerPanel")))
         eqPanel->setFrequencyLabelsVisible(false);
     QTimer::singleShot(15, [&]() { autosizeViews(); });
@@ -4375,6 +4446,7 @@ void MainWindow::actionVideoMediumTriggered() {
     ui->mediaFrame->setMaximumWidth(430);
     ui->mediaFrame->setMinimumWidth(430);
     m_settings.setMainWindowVideoSize(Settings::Medium);
+    m_soundsGrid->setColumnCount(3);
     if (auto *eqPanel = findChild<DlgEq *>(QStringLiteral("equalizerPanel")))
         eqPanel->setFrequencyLabelsVisible(true);
     QTimer::singleShot(15, [&]() { autosizeViews(); });
@@ -4388,6 +4460,7 @@ void MainWindow::actionVideoLargeTriggered() {
     ui->mediaFrame->setMaximumWidth(560);
     ui->mediaFrame->setMinimumWidth(560);
     m_settings.setMainWindowVideoSize(Settings::Large);
+    m_soundsGrid->setColumnCount(4);
     if (auto *eqPanel = findChild<DlgEq *>(QStringLiteral("equalizerPanel")))
         eqPanel->setFrequencyLabelsVisible(true);
     QTimer::singleShot(15, [&]() { autosizeViews(); });

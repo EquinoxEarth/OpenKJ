@@ -32,6 +32,11 @@
         <binary>openkj</binary>
     </provides>
     <releases>
+        <release version="4.0.0" date="2026-12-05" type="stable">
+            <description>
+                <p>Manage the karaoke library and set song manufacturer priority. See live rotation readiness and lifetime song plays, with optional session activity tracking. Media Controls now include Break Music and a collapsible Sounds panel.</p>
+            </description>
+        </release>
         <release version="3.4.0" date="2026-12-03" type="stable">
             <description>
                 <p>Crossfade between Break Music tracks automatically or on demand, move queued songs between singers, and set an end time to see who has another turn. Karaoke lyrics stay visible while Break Music loads, and library audio normalization shows scan progress.</p>

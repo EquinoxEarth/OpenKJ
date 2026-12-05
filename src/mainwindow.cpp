@@ -3640,7 +3640,7 @@ void MainWindow::appFontChanged(const QFont &font) {
 
     setFont(font);
     const int searchHeight = std::max(ui->lineEdit->sizeHint().height(), ui->comboBoxSearchType->sizeHint().height());
-    ui->pushButton->setFixedSize(searchHeight, searchHeight);
+    ui->pushButton->setFixedSize(searchHeight + 8, searchHeight);
 
     QFontMetrics fm(m_settings.applicationFont());
     int cvwWidth = std::max(300, fm.horizontalAdvance("Total: 00:00  Current:00:00  Remain: 00:00"));

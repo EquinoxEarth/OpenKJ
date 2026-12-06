@@ -76,7 +76,7 @@ public:
     bool isSilent();
     void setAccelType(const accel &type=accel::XVideo) {}
     void setAudioOutputDevice(const AudioOutputDevice &device);
-    void setAudioOutputDevice(const QString &deviceName);
+    void setAudioOutputDevice(const QString &deviceName, bool applyImmediately = true);
     QString activeAudioOutputDevice() const { return m_activeOutputDevice; }
     bool hasPreviewAudioOutput() const;
     void setAudioNormalizationEnabled(bool enabled);

@@ -1194,25 +1194,28 @@ void MainWindow::setupSoundsPanel()
     m_mediaBackendSfx.setVolume(ui->sliderSfxVolume->value());
     connect(ui->sliderSfxVolume, &QSlider::valueChanged, &m_mediaBackendSfx, &MediaBackend::setVolume);
 
+    ui->comboBoxSfxOutput->setPlaceholderText(tr("Finding audio outputs…"));
+    ui->comboBoxSfxOutput->setEnabled(false);
+    m_mediaBackendSfx.setAudioOutputDevice(m_settings.audioOutputDeviceSfx(), false);
     connect(ui->comboBoxSfxOutput, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (index < 0)
             return;
         const auto device = ui->comboBoxSfxOutput->itemData(index).toString();
         m_settings.setAudioOutputDeviceSfx(device);
-        m_mediaBackendSfx.setAudioOutputDevice(device);
+        m_mediaBackendSfx.setAudioOutputDevice(device, false);
     });
     auto *devices = new QMediaDevices(this);
     connect(devices, &QMediaDevices::audioOutputsChanged, this, [this] {
-        if (ui->buttonSoundsPanel->isChecked())
+        if (m_soundOutputProbe || ui->comboBoxSfxOutput->count() > 0)
             refreshSoundOutputs();
     });
 
     const auto setExpanded = [this](bool expanded) {
         ui->soundsPanel->setVisible(expanded);
         ui->buttonSoundsPanel->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
-        if (expanded)
+        if (expanded && !m_soundOutputProbe && ui->comboBoxSfxOutput->count() == 0)
             refreshSoundOutputs();
-        else
+        if (!expanded)
             ui->btnEditSfx->setChecked(false);
     };
     const bool expanded = m_settings.showMainWindowSoundClips();
@@ -1241,11 +1244,32 @@ void MainWindow::setupSoundsPanel()
 
 void MainWindow::refreshSoundOutputs()
 {
+    if (m_soundOutputProbe) {
+        m_soundOutputsChangedDuringProbe = true;
+        return;
+    }
+
+    auto *probe = new QFutureWatcher<QStringList>(this);
+    m_soundOutputProbe = probe;
+    connect(probe, &QFutureWatcher<QStringList>::finished, this, [this, probe] {
+        m_soundOutputProbe = nullptr;
+        probe->deleteLater();
+        if (m_shuttingDown)
+            return;
+        if (std::exchange(m_soundOutputsChangedDuringProbe, false))
+            refreshSoundOutputs();
+        else
+            updateSoundOutputs(probe->result());
+    });
+    probe->setFuture(QtConcurrent::run([] { return MediaBackend::getOutputDevices(); }));
+}
+
+void MainWindow::updateSoundOutputs(const QStringList &devices)
+{
     const QSignalBlocker blocker(ui->comboBoxSfxOutput);
     const auto savedDevice = m_settings.audioOutputDeviceSfx();
-    const auto devices = MediaBackend::getOutputDevices();
     const bool available = devices.contains(savedDevice);
-    m_mediaBackendSfx.setAudioOutputDevice(available ? savedDevice : QStringLiteral("Default"));
+    m_mediaBackendSfx.setAudioOutputDevice(available ? savedDevice : QStringLiteral("Default"), false);
     ui->comboBoxSfxOutput->clear();
     for (const auto &device : devices) {
         const auto label = device == QStringLiteral("Default") ? tr("Default") : device;
@@ -1259,6 +1283,7 @@ void MainWindow::refreshSoundOutputs()
         item->setToolTip(tr("Using the system default while this device is unavailable."));
     }
     ui->comboBoxSfxOutput->setCurrentIndex(qMax(0, ui->comboBoxSfxOutput->findData(savedDevice)));
+    ui->comboBoxSfxOutput->setEnabled(true);
 }
 
 void MainWindow::rotationSelectionChanged()

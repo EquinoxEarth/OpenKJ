@@ -603,10 +603,11 @@ void MediaBackend::setAudioOutputDevice(const AudioOutputDevice &device) {
     setAudioOutputDevice(device.name);
 }
 
-void MediaBackend::setAudioOutputDevice(const QString &deviceName) {
+void MediaBackend::setAudioOutputDevice(const QString &deviceName, bool applyImmediately) {
     m_requestedOutputDevice = deviceName.isEmpty() && m_type != VideoPreview
         ? QStringLiteral("Default") : deviceName;
-    applyAudioOutputDevice();
+    if (applyImmediately)
+        applyAudioOutputDevice();
 }
 
 bool MediaBackend::hasPreviewAudioOutput() const {

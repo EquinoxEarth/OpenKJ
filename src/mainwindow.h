@@ -61,6 +61,7 @@ class QMessageBox;
 class LibraryTab;
 class AnalyticsTab;
 class SoundsGrid;
+template<typename T> class QFutureWatcher;
 
 namespace Ui {
     class MainWindow;
@@ -95,6 +96,8 @@ private:
     QString m_curTitle;
     QString m_kAANextSongPath;
     SoundsGrid *m_soundsGrid{};
+    QFutureWatcher<QStringList> *m_soundOutputProbe{};
+    bool m_soundOutputsChangedDuringProbe{false};
     SfxEntryList m_sounds;
     int m_playingSoundRow{-1};
     QSqlDatabase m_database;
@@ -240,6 +243,7 @@ private:
     void setupBreakMusicPanel();
     void setupSoundsPanel();
     void refreshSoundOutputs();
+    void updateSoundOutputs(const QStringList &devices);
     void saveSounds();
     void loadSettings();
     void updateMainWindowVideoPreview(bool visible);

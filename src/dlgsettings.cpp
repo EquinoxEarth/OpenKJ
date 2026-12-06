@@ -38,10 +38,12 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <initializer_list>
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <QMediaDevices>
@@ -60,6 +62,8 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     // Let the tab pane paint the background behind the scrollable controls.
     ui->scrollArea->viewport()->setAutoFillBackground(false);
     ui->scrollAreaWidgetContents->setAutoFillBackground(false);
+    ui->scrollArea_2->viewport()->setAutoFillBackground(false);
+    ui->scrollAreaWidgetContents_2->setAutoFillBackground(false);
     m_settings.restoreWindowState(this);
     ui->checkBoxHardwareAccel->setChecked(m_settings.hardwareAccelEnabled());
     setFont(m_settings.applicationFont());
@@ -609,8 +613,8 @@ void DlgSettings::setupRotationDisplayPage()
     scroll->viewport()->setAutoFillBackground(false);
     page->setAutoFillBackground(false);
     tabLayout->addWidget(scroll);
-    const int displayTabIndex = ui->tabWidgetMain->indexOf(ui->tabWidgetPage5);
-    ui->tabWidgetMain->insertTab(displayTabIndex + 1, tab, tr("Rotation Display"));
+    const int singerDisplayTabIndex = ui->tabWidgetMain->indexOf(ui->tabWidgetPage2);
+    ui->tabWidgetMain->insertTab(singerDisplayTabIndex + 1, tab, tr("Rotation Display"));
 }
 
 DlgSettings::~DlgSettings() {
@@ -631,130 +635,95 @@ QStringList DlgSettings::getMonitors() {
     return screenStrings;
 }
 
-void DlgSettings::setupHotkeysForm() {
-    std::vector<KeyboardShortcut> shortcuts;
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Volume up",
-            "kVolUp"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Volume down",
-            "kVolDn"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Volume mute/unmute",
-            "kVolMute"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Pause/unpause",
-            "kPause"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Stop",
-            "kStop"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Jump back (5s)",
-            "kRwnd"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Jump forward (5s)",
-            "kFfwd"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Restart track",
-            "kRestartSong"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Play next unsung queued karaoke song",
-            "kPlayNextUnsung"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Karaoke - Select next singer w/ unsung queued songs",
-            "kSelectNextSinger"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Volume up",
-            "bVolUp"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Volume down",
-            "bVolDn"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Volume mute/unmute",
-            "bVolMute"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Pause/unpause",
-            "bPause"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Stop",
-            "bStop"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Jump back (5s)",
-            "bRwnd"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Jump forward (5s)",
-            "bFfwd"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Restart track",
-            "bRestartSong"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Next track",
-            "bNextTrack"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Break Music - Crossfade",
-            "bCrossfade"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Toggle singer/video window visibility",
-            "toggleSingerWindow"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Toggle rotation display visibility",
-            "toggleRotationDisplay"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Show add singer dialog",
-            "addSinger"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Show regular singers dialog",
-            "loadRegularSinger"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Show paused singers dialog",
-            "showPausedSingers"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Show the incoming requests dialog (if enabled)",
-            "showIncomingRequests"
-    });
-    shortcuts.emplace_back(KeyboardShortcut{
-            "Jump to karaoke search (second press clears search)",
-            "jumpToSearch"
-    });
+void DlgSettings::setupHotkeysForm()
+{
+    // Let the tab pane paint the background behind the scrollable controls.
+    ui->hotkeysScrollArea->viewport()->setAutoFillBackground(false);
+    ui->hotkeysScrollContents->setAutoFillBackground(false);
 
-    for (auto &shortcut : shortcuts) {
-        auto clearButton = new QPushButton(this);
-        auto sequenceEdit = new QKeySequenceEdit(this);
-        sequenceEdit->setObjectName(shortcut.sequenceName);
-        sequenceEdit->setKeySequence(m_settings.loadShortcutKeySequence(shortcut.sequenceName));
-        clearButton->setIcon(QIcon(":/theme/Icons/okjbreeze-dark/actions/22/edit-clear.svg"));
-        connect(sequenceEdit, &QKeySequenceEdit::keySequenceChanged, this, &DlgSettings::keySequenceEditChanged);
-        connect(clearButton, &QPushButton::pressed, sequenceEdit, &QKeySequenceEdit::clear);
-        QHBoxLayout *layout = new QHBoxLayout();
-        layout->addWidget(sequenceEdit);
-        layout->addWidget(clearButton);
-        ui->formLayoutHotkeys->addRow(new QLabel(shortcut.description, this), layout);
-    }
+    QPalette shortcutPalette;
+    QColor placeholder = palette().color(QPalette::Text);
+    placeholder.setAlpha(180);
+    shortcutPalette.setColor(QPalette::PlaceholderText, placeholder);
+    ui->hotkeysScrollContents->setPalette(shortcutPalette);
+
+    const bool darkButtons = palette().color(QPalette::ButtonText).lightness()
+                             > palette().color(QPalette::Button).lightness();
+    const QIcon clearIcon(darkButtons
+        ? QStringLiteral(":/theme/Icons/okjbreeze-dark/actions/22/edit-clear.svg")
+        : QStringLiteral(":/theme/Icons/okjbreeze/actions/22/edit-clear.svg"));
+
+    const auto addGroup = [this, clearIcon](const QString &title, std::initializer_list<KeyboardShortcut> shortcuts) {
+        auto *group = new QGroupBox(title, ui->hotkeysScrollContents);
+        auto *grid = new QGridLayout(group);
+        grid->setColumnStretch(0, 1);
+        grid->setColumnStretch(1, 1);
+
+        int row = 0;
+        for (const auto &shortcut : shortcuts) {
+            auto *sequenceEdit = new QKeySequenceEdit(group);
+            sequenceEdit->setObjectName(shortcut.sequenceName);
+            sequenceEdit->setKeySequence(m_settings.loadShortcutKeySequence(shortcut.sequenceName));
+            auto *label = new QLabel(shortcut.description, group);
+            label->setWordWrap(true);
+            label->setBuddy(sequenceEdit);
+            sequenceEdit->setAccessibleName(shortcut.description);
+
+            auto *clearButton = new QPushButton(clearIcon, QString(), group);
+            clearButton->setAutoDefault(false);
+            const auto clearLabel = tr("Clear shortcut for %1").arg(shortcut.description);
+            clearButton->setAccessibleName(clearLabel);
+            clearButton->setToolTip(clearLabel);
+            connect(sequenceEdit, &QKeySequenceEdit::keySequenceChanged, this, &DlgSettings::keySequenceEditChanged);
+            connect(clearButton, &QPushButton::pressed, sequenceEdit, &QKeySequenceEdit::clear);
+
+            grid->addWidget(label, row, 0);
+            grid->addWidget(sequenceEdit, row, 1);
+            grid->addWidget(clearButton, row, 2);
+            ++row;
+        }
+
+        ui->hotkeysGroupsLayout->addWidget(group);
+    };
+
+    addGroup(tr("Karaoke playback"), {
+        {tr("Volume up"), "kVolUp"},
+        {tr("Volume down"), "kVolDn"},
+        {tr("Mute or unmute"), "kVolMute"},
+        {tr("Pause or resume"), "kPause"},
+        {tr("Stop"), "kStop"},
+        {tr("Jump back 5 seconds"), "kRwnd"},
+        {tr("Jump forward 5 seconds"), "kFfwd"},
+        {tr("Restart track"), "kRestartSong"},
+    });
+    addGroup(tr("Break Music"), {
+        {tr("Volume up"), "bVolUp"},
+        {tr("Volume down"), "bVolDn"},
+        {tr("Mute or unmute"), "bVolMute"},
+        {tr("Pause or resume"), "bPause"},
+        {tr("Stop"), "bStop"},
+        {tr("Jump back 5 seconds"), "bRwnd"},
+        {tr("Jump forward 5 seconds"), "bFfwd"},
+        {tr("Restart track"), "bRestartSong"},
+        {tr("Next track"), "bNextTrack"},
+        {tr("Crossfade"), "bCrossfade"},
+    });
+    addGroup(tr("Singers and rotation"), {
+        {tr("Play next unsung queued song"), "kPlayNextUnsung"},
+        {tr("Select next singer with unsung queued songs"), "kSelectNextSinger"},
+        {tr("Add singer"), "addSinger"},
+        {tr("Show regular singers"), "loadRegularSinger"},
+        {tr("Show paused singers"), "showPausedSingers"},
+    });
+    addGroup(tr("Display windows"), {
+        {tr("Toggle Singer Display"), "toggleSingerWindow"},
+        {tr("Toggle Rotation Display"), "toggleRotationDisplay"},
+    });
+    addGroup(tr("Search and requests"), {
+        {tr("Jump to search (press again to clear)"), "jumpToSearch"},
+        {tr("Show incoming requests (if enabled)"), "showIncomingRequests"},
+    });
+    ui->hotkeysGroupsLayout->addStretch();
 }
 
 void DlgSettings::keySequenceEditChanged(QKeySequence sequence) {

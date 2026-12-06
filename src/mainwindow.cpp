@@ -178,6 +178,15 @@ void MainWindow::setupShortcuts() {
             m_mediaBackendBm.setPosition(0);
         }
     });
+
+    m_scutBNextTrack.setKey(m_settings.loadShortcutKeySequence("bNextTrack"));
+    m_scutBNextTrack.setContext(Qt::ApplicationShortcut);
+    connect(&m_scutBNextTrack, &QShortcut::activated, this, &MainWindow::buttonBmNextClicked);
+
+    m_scutBCrossfade.setKey(m_settings.loadShortcutKeySequence("bCrossfade"));
+    m_scutBCrossfade.setContext(Qt::ApplicationShortcut);
+    connect(&m_scutBCrossfade, &QShortcut::activated, this, &MainWindow::buttonBmCrossfadeClicked);
+
     m_scutBRwnd.setKey(m_settings.loadShortcutKeySequence("bRwnd"));
     m_scutBRwnd.setContext(Qt::ApplicationShortcut);
     connect(&m_scutBRwnd, &QShortcut::activated, [&]() {
@@ -292,10 +301,20 @@ void MainWindow::setupShortcuts() {
     connect(&m_scutLoadRegularSinger, &QShortcut::activated, &m_dlgRegularSingers,
             &DlgRegularSingers::toggleVisibility);
 
+    m_scutShowPausedSingers.setKey(m_settings.loadShortcutKeySequence("showPausedSingers"));
+    m_scutShowPausedSingers.setContext(Qt::ApplicationShortcut);
+    connect(&m_scutShowPausedSingers, &QShortcut::activated, this, &MainWindow::showPausedSingers);
+
     m_scutToggleSingerWindow.setKey(m_settings.loadShortcutKeySequence("toggleSingerWindow"));
     m_scutToggleSingerWindow.setContext(Qt::ApplicationShortcut);
     connect(&m_scutToggleSingerWindow, &QShortcut::activated, [&]() {
         cdgWindow->setVisible(!cdgWindow->isVisible());
+    });
+
+    m_scutToggleRotationDisplay.setKey(m_settings.loadShortcutKeySequence("toggleRotationDisplay"));
+    m_scutToggleRotationDisplay.setContext(Qt::ApplicationShortcut);
+    connect(&m_scutToggleRotationDisplay, &QShortcut::activated, this, [this] {
+        m_rotationDisplay->setDisplayVisible(!m_rotationDisplay->isVisible());
     });
 
     m_scutRequests.setKey(m_settings.loadShortcutKeySequence("showIncomingRequests"));
@@ -397,6 +416,8 @@ void MainWindow::shortcutsUpdated() {
     m_scutBFfwd.setKey(m_settings.loadShortcutKeySequence("bFfwd"));
     m_scutBPause.setKey(m_settings.loadShortcutKeySequence("bPause"));
     m_scutBRestartSong.setKey(m_settings.loadShortcutKeySequence("bRestartSong"));
+    m_scutBNextTrack.setKey(m_settings.loadShortcutKeySequence("bNextTrack"));
+    m_scutBCrossfade.setKey(m_settings.loadShortcutKeySequence("bCrossfade"));
     m_scutBRwnd.setKey(m_settings.loadShortcutKeySequence("bRwnd"));
     m_scutBStop.setKey(m_settings.loadShortcutKeySequence("bStop"));
     m_scutBVolDn.setKey(m_settings.loadShortcutKeySequence("bVolDn"));
@@ -412,8 +433,10 @@ void MainWindow::shortcutsUpdated() {
     m_scutKVolMute.setKey(m_settings.loadShortcutKeySequence("kVolMute"));
     m_scutKVolUp.setKey(m_settings.loadShortcutKeySequence("kVolUp"));
     m_scutLoadRegularSinger.setKey(m_settings.loadShortcutKeySequence("loadRegularSinger"));
+    m_scutShowPausedSingers.setKey(m_settings.loadShortcutKeySequence("showPausedSingers"));
     m_scutRequests.setKey(m_settings.loadShortcutKeySequence("showIncomingRequests"));
     m_scutToggleSingerWindow.setKey(m_settings.loadShortcutKeySequence("toggleSingerWindow"));
+    m_scutToggleRotationDisplay.setKey(m_settings.loadShortcutKeySequence("toggleRotationDisplay"));
 }
 
 void MainWindow::treatAllSingersAsRegsChanged(bool enabled) {

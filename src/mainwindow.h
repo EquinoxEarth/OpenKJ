@@ -165,6 +165,8 @@ private:
     QShortcut m_scutBFfwd{this};
     QShortcut m_scutBPause{this};
     QShortcut m_scutBRestartSong{this};
+    QShortcut m_scutBNextTrack{this};
+    QShortcut m_scutBCrossfade{this};
     QShortcut m_scutBRwnd{this};
     QShortcut m_scutBStop{this};
     QShortcut m_scutBVolDn{this};
@@ -180,8 +182,10 @@ private:
     QShortcut m_scutKVolMute{this};
     QShortcut m_scutKVolUp{this};
     QShortcut m_scutLoadRegularSinger{this};
+    QShortcut m_scutShowPausedSingers{this};
     QShortcut m_scutRequests{this};
     QShortcut m_scutToggleSingerWindow{this};
+    QShortcut m_scutToggleRotationDisplay{this};
     QShortcut m_scutDeleteSinger{nullptr};
     QShortcut m_scutDeleteSong{nullptr};
     QShortcut m_scutDeletePlSong{nullptr};

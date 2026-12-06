@@ -664,8 +664,20 @@ void DlgSettings::setupHotkeysForm() {
             "bRestartSong"
     });
     shortcuts.emplace_back(KeyboardShortcut{
+            "Break Music - Next track",
+            "bNextTrack"
+    });
+    shortcuts.emplace_back(KeyboardShortcut{
+            "Break Music - Crossfade",
+            "bCrossfade"
+    });
+    shortcuts.emplace_back(KeyboardShortcut{
             "Toggle singer/video window visibility",
             "toggleSingerWindow"
+    });
+    shortcuts.emplace_back(KeyboardShortcut{
+            "Toggle rotation display visibility",
+            "toggleRotationDisplay"
     });
     shortcuts.emplace_back(KeyboardShortcut{
             "Show add singer dialog",
@@ -674,6 +686,10 @@ void DlgSettings::setupHotkeysForm() {
     shortcuts.emplace_back(KeyboardShortcut{
             "Show regular singers dialog",
             "loadRegularSinger"
+    });
+    shortcuts.emplace_back(KeyboardShortcut{
+            "Show paused singers dialog",
+            "showPausedSingers"
     });
     shortcuts.emplace_back(KeyboardShortcut{
             "Show the incoming requests dialog (if enabled)",

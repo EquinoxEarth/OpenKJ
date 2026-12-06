@@ -631,17 +631,7 @@
                        <string>Search</string>
                       </property>
                       <property name="text">
-                       <string/>
-                      </property>
-                      <property name="icon">
-                       <iconset theme="edit-find">
-                        <normaloff>.</normaloff>.</iconset>
-                      </property>
-                      <property name="iconSize">
-                       <size>
-                        <width>16</width>
-                        <height>16</height>
-                       </size>
+                       <string>Search</string>
                       </property>
                       <property name="flat">
                        <bool>false</bool>

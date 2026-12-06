@@ -79,7 +79,6 @@ void MainWindow::updateIcons() {
     ui->btnRotDown->setIcon(QIcon(thm + "actions/22/go-down.svg"));
     m_libraryTab->setCompanyPriorityIcons(ui->btnRotTop->icon(), ui->btnRotUp->icon(), ui->btnRotDown->icon(),
                                         QIcon(thm + "actions/22/view-refresh.svg"));
-    ui->pushButton->setIcon(QIcon(thm + "actions/22/edit-find.svg"));
     ui->buttonClearQueue->setIcon(QIcon(thm + "actions/22/edit-clear-all.svg"));
     ui->btnQTop->setIcon(QIcon(thm + "actions/22/go-top.svg"));
     ui->btnQUp->setIcon(QIcon(thm + "actions/22/go-up.svg"));
@@ -3736,7 +3735,7 @@ void MainWindow::appFontChanged(const QFont &font) {
 
     setFont(font);
     const int searchHeight = std::max(ui->lineEdit->sizeHint().height(), ui->comboBoxSearchType->sizeHint().height());
-    ui->pushButton->setFixedSize(searchHeight + 8, searchHeight);
+    ui->pushButton->setFixedHeight(searchHeight);
 
     QFontMetrics fm(m_settings.applicationFont());
     int cvwWidth = std::max(300, fm.horizontalAdvance("Total: 00:00  Current:00:00  Remain: 00:00"));

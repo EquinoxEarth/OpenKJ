@@ -35,16 +35,23 @@ private:
     Settings m_settings{this};
     QPixmap m_currentBg;
     QPixmap m_idleImage;
+    QPixmap m_idleLogo;
+    QPixmap m_idleLogoWithShadow;
+    QSize m_idleLogoShadowSize;
     Qt::AspectRatioMode m_idleImageAspectRatio{Qt::KeepAspectRatio};
+    qreal m_idleLogoScale{0.5};
     bool m_useDefaultBg{true};
     bool m_hasActiveVideo { false };
     bool m_fillOnPaint { false };
     bool m_repaintBackgroundOnce { false };
     bool m_transparentIdleBackground{false};
     bool m_transparentFramePadding{false};
+    bool m_idleLogoVisible{true};
+    bool m_idleLogoShadow{false};
     std::shared_ptr<VideoDisplayFrame> m_currentFrame;
     QVideoSink *m_videoSink;
     void updateBackgroundAttributes();
+    void paintIdleLogo(QPainter &painter);
 
 public:
     explicit VideoDisplay(QWidget *parent = nullptr);
@@ -54,6 +61,9 @@ public:
     void updateSharedFrame(const std::shared_ptr<VideoDisplayFrame> &frame);
     void setTransparentIdleBackground(bool enabled);
     void setIdleImage(const QPixmap &image, Qt::AspectRatioMode aspectRatio = Qt::KeepAspectRatio);
+    void setIdleLogo(const QPixmap &logo);
+    void setIdleLogoAppearance(int sizePercent, bool shadow);
+    void setIdleLogoVisible(bool visible);
     void setTransparentFramePadding(bool enabled);
 
 signals:

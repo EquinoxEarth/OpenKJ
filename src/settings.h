@@ -219,6 +219,12 @@ public:
     void setSfxVolume(int volume);
     QString cdgDisplayBackgroundImage();
     void setCdgDisplayBackgroundImage(QString imageFile);
+    [[nodiscard]] QString cdgDisplayIdleLogo() const;
+    void setCdgDisplayIdleLogo(const QString &path);
+    [[nodiscard]] int cdgDisplayIdleLogoSize() const;
+    void setCdgDisplayIdleLogoSize(int percent);
+    [[nodiscard]] bool cdgDisplayIdleLogoShadow() const;
+    void setCdgDisplayIdleLogoShadow(bool enabled);
     BgMode bgMode();
     void setBgMode(BgMode mode);
     QString bgSlideShowDir();

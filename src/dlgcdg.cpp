@@ -53,6 +53,14 @@ DlgCdg::DlgCdg(MediaBackend &KaraokeBackend, MediaBackend &BreakBackend, QWidget
     m_tWidget->setBackgroundColor(m_settings.cdgRemainBgColor());
     setSlideshowInterval(m_settings.slideShowInterval());
     applyBackgroundImageMode();
+    applyIdleLogo();
+    applyIdleLogoAppearance();
+    const auto updateLogoVisibility = [this](MediaBackend::State state) {
+        ui->videoDisplayKar->setIdleLogoVisible(state != MediaBackend::PlayingState &&
+                                                state != MediaBackend::PausedState);
+    };
+    updateLogoVisibility(m_kmb.state());
+    connect(&m_kmb, &MediaBackend::stateChanged, this, updateLogoVisibility);
     showAlert(false);
     alertFontChanged(m_settings.karaokeAAAlertFont());
     alertBgColorChanged(m_settings.alertBgColor());
@@ -239,6 +247,20 @@ void DlgCdg::applyBackgroundImageMode()
         m_timerSlideShow.stop();
         ui->videoDisplayKar->useDefaultBackground();
     }
+}
+
+void DlgCdg::applyIdleLogo()
+{
+    const auto path = m_settings.cdgDisplayIdleLogo();
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    ui->videoDisplayKar->setIdleLogo(path.isEmpty() ? QPixmap{} : QPixmap::fromImage(reader.read()));
+}
+
+void DlgCdg::applyIdleLogoAppearance()
+{
+    ui->videoDisplayKar->setIdleLogoAppearance(m_settings.cdgDisplayIdleLogoSize(),
+                                              m_settings.cdgDisplayIdleLogoShadow());
 }
 
 void DlgCdg::updateBackgroundVideo(const QString &path)

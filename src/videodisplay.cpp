@@ -1,8 +1,12 @@
 #include "videodisplay.h"
 #include <QFileInfo>
+#include <QGraphicsDropShadowEffect>
+#include <QGraphicsPixmapItem>
+#include <QGraphicsScene>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QSvgRenderer>
+#include <QtMath>
 #include "xbrz.h"
 #include <algorithm>
 #include <cstdint>
@@ -16,6 +20,30 @@ void drawCenteredPixmap(QPainter &painter, const QRect &bounds, const QPixmap &p
     target.moveCenter(bounds.center());
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawPixmap(target, pixmap, pixmap.rect());
+}
+
+QPixmap renderLogoWithShadow(const QPixmap &logo, const QSize &size, qreal devicePixelRatio)
+{
+    auto scaled = logo.scaled(size * devicePixelRatio, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(1.0);
+    QGraphicsScene scene;
+    auto *item = scene.addPixmap(scaled);
+    auto *effect = new QGraphicsDropShadowEffect;
+    effect->setColor(QColor(0, 0, 0, 210));
+    effect->setBlurRadius(12 * devicePixelRatio);
+    effect->setOffset(3 * devicePixelRatio, 5 * devicePixelRatio);
+    item->setGraphicsEffect(effect);
+
+    const int padding = qCeil(18 * devicePixelRatio);
+    const QRectF source = item->boundingRect().adjusted(-padding, -padding, padding, padding);
+    QPixmap rendered(source.size().toSize());
+    rendered.fill(Qt::transparent);
+    {
+        QPainter painter(&rendered);
+        scene.render(&painter, QRectF(rendered.rect()), source);
+    }
+    rendered.setDevicePixelRatio(devicePixelRatio);
+    return rendered;
 }
 
 } // namespace
@@ -122,6 +150,30 @@ void VideoDisplay::setIdleImage(const QPixmap &image, Qt::AspectRatioMode aspect
     update();
 }
 
+void VideoDisplay::setIdleLogo(const QPixmap &logo)
+{
+    m_idleLogo = logo;
+    m_idleLogoWithShadow = {};
+    update();
+}
+
+void VideoDisplay::setIdleLogoAppearance(int sizePercent, bool shadow)
+{
+    m_idleLogoScale = sizePercent / 100.0;
+    m_idleLogoShadow = shadow;
+    m_idleLogoWithShadow = {};
+    update();
+}
+
+void VideoDisplay::setIdleLogoVisible(bool visible)
+{
+    if (m_idleLogoVisible == visible)
+        return;
+    m_idleLogoVisible = visible;
+    if (!m_idleLogo.isNull())
+        update();
+}
+
 void VideoDisplay::updateBackgroundAttributes()
 {
     const bool hasFrame = m_hasActiveVideo && m_currentFrame;
@@ -170,8 +222,11 @@ void VideoDisplay::paintEvent(QPaintEvent *event)
         int x = (width() - scaled.width()) / 2;
         int y = (height() - scaled.height()) / 2;
         painter.drawImage(x, y, scaled);
+        return;
     }
-    else if (!m_idleImage.isNull())
+
+    const bool showLogo = m_idleLogoVisible && !m_idleLogo.isNull();
+    if (!m_idleImage.isNull())
     {
         drawCenteredPixmap(painter, rect(), m_idleImage, m_idleImageAspectRatio);
     }
@@ -179,7 +234,7 @@ void VideoDisplay::paintEvent(QPaintEvent *event)
     {
         if (!m_transparentIdleBackground)
             painter.fillRect(event->rect(), Qt::black);
-        if (m_useDefaultBg)
+        if (m_useDefaultBg && !showLogo)
         {
             const auto logo = m_transparentIdleBackground
                 ? QStringLiteral(":/icons/Icons/openkj-splash-logo.svg")
@@ -188,9 +243,37 @@ void VideoDisplay::paintEvent(QPaintEvent *event)
             renderer.setAspectRatioMode(Qt::KeepAspectRatio);
             renderer.render(&painter);
         }
-        else if (!m_transparentIdleBackground)
+        else if (!m_useDefaultBg && !m_transparentIdleBackground)
         {
             drawCenteredPixmap(painter, rect(), m_currentBg, Qt::KeepAspectRatioByExpanding);
         }
     }
+
+    if (showLogo)
+        paintIdleLogo(painter);
+}
+
+void VideoDisplay::paintIdleLogo(QPainter &painter)
+{
+    const auto logoSize = m_idleLogo.size().scaled(size() * m_idleLogoScale, Qt::KeepAspectRatio);
+    if (logoSize.isEmpty())
+        return;
+
+    QRect target(QPoint(), logoSize);
+    target.moveCenter(rect().center());
+    if (!m_idleLogoShadow || !m_idleLogo.hasAlphaChannel()) {
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawPixmap(target, m_idleLogo, m_idleLogo.rect());
+        return;
+    }
+
+    // Cache the effect separately from the background, which can change every frame.
+    const auto pixelRatio = devicePixelRatioF();
+    if (m_idleLogoWithShadow.isNull() || m_idleLogoShadowSize != logoSize ||
+        m_idleLogoWithShadow.devicePixelRatio() != pixelRatio) {
+        m_idleLogoWithShadow = renderLogoWithShadow(m_idleLogo, logoSize, pixelRatio);
+        m_idleLogoShadowSize = logoSize;
+    }
+    const auto padding = (m_idleLogoWithShadow.deviceIndependentSize() - QSizeF(logoSize)) / 2;
+    painter.drawPixmap(QPointF(target.topLeft()) - QPointF(padding.width(), padding.height()), m_idleLogoWithShadow);
 }

@@ -1285,6 +1285,39 @@ void Settings::setCdgDisplayBackgroundImage(QString imageFile)
         settings->setValue("cdgDisplayBackgroundImage", imageFile);
 }
 
+QString Settings::cdgDisplayIdleLogo() const
+{
+    return settings->value("cdgDisplayIdleLogo").toString();
+}
+
+void Settings::setCdgDisplayIdleLogo(const QString &path)
+{
+    if (path.isEmpty())
+        settings->remove("cdgDisplayIdleLogo");
+    else
+        settings->setValue("cdgDisplayIdleLogo", path);
+}
+
+int Settings::cdgDisplayIdleLogoSize() const
+{
+    return qBound(10, settings->value("cdgDisplayIdleLogoSize", 50).toInt(), 100);
+}
+
+void Settings::setCdgDisplayIdleLogoSize(int percent)
+{
+    settings->setValue("cdgDisplayIdleLogoSize", qBound(10, percent, 100));
+}
+
+bool Settings::cdgDisplayIdleLogoShadow() const
+{
+    return settings->value("cdgDisplayIdleLogoShadow", false).toBool();
+}
+
+void Settings::setCdgDisplayIdleLogoShadow(bool enabled)
+{
+    settings->setValue("cdgDisplayIdleLogoShadow", enabled);
+}
+
 Settings::BgMode Settings::bgMode()
 {
     return (Settings::BgMode)settings->value("bgMode", 0).toInt();

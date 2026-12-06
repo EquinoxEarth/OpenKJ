@@ -2116,6 +2116,8 @@ void MainWindow::actionSettingsTriggered() {
     connect(settingsDialog, &DlgSettings::bgModeChanged, cdgWindow.get(), &DlgCdg::applyBackgroundImageMode);
     connect(settingsDialog, &DlgSettings::bgSlideShowDirChanged, cdgWindow.get(), &DlgCdg::applyBackgroundImageMode);
     connect(settingsDialog, &DlgSettings::cdgBgImageChanged, cdgWindow.get(), &DlgCdg::applyBackgroundImageMode);
+    connect(settingsDialog, &DlgSettings::cdgIdleLogoChanged, cdgWindow.get(), &DlgCdg::applyIdleLogo);
+    connect(settingsDialog, &DlgSettings::cdgIdleLogoAppearanceChanged, cdgWindow.get(), &DlgCdg::applyIdleLogoAppearance);
     connect(settingsDialog, &DlgSettings::cdgOffsetsChanged, cdgWindow.get(), &DlgCdg::cdgOffsetsChanged);
     connect(settingsDialog, &DlgSettings::cdgRemainBgColorChanged, cdgWindow->durationWidget(), &TransparentWidget::setBackgroundColor);
     connect(settingsDialog, &DlgSettings::cdgRemainEnabledChanged, cdgWindow->durationWidget(), &TransparentWidget::setVisible);

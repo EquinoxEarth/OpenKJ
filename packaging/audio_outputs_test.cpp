@@ -433,6 +433,57 @@ static void checkBackgroundRendering()
     require(fitted.pixelColor(0, 0) == QColor(Qt::black) &&
                 fitted.pixelColor(fitted.rect().center()) == QColor(Qt::green),
             "Idle artwork in the Rotation Display lyrics pane must still fit without cropping");
+
+    QPixmap logo(40, 20);
+    logo.fill(Qt::transparent);
+    {
+        QPainter painter(&logo);
+        painter.fillRect(10, 0, 20, 20, Qt::magenta);
+    }
+
+    view.setIdleImage({});
+    view.setIdleLogo(logo);
+    const auto branded = view.grab().toImage();
+    const auto center = branded.rect().center();
+    require(branded.pixelColor(center) == QColor(Qt::magenta) &&
+                branded.pixelColor(center + QPoint(-20, 0)) == still.pixelColor(center + QPoint(-20, 0)) &&
+                branded.pixelColor(center + QPoint(0, -18)) == still.pixelColor(center + QPoint(0, -18)),
+            "The centered idle logo must preserve its proportions and show the background through transparency");
+
+    view.setIdleImage(background, Qt::KeepAspectRatioByExpanding);
+    require(view.grab().toImage() == branded, "The idle logo must also overlay a background video frame");
+
+    view.setIdleLogoAppearance(25, false);
+    const auto smaller = view.grab().toImage();
+    require(smaller.pixelColor(center) == QColor(Qt::magenta) &&
+                smaller.pixelColor(center + QPoint(0, 10)) == still.pixelColor(center + QPoint(0, 10)),
+            "Reducing logo size must keep it centered and reveal more background");
+    view.setIdleLogoAppearance(80, false);
+    require(view.grab().toImage().pixelColor(center + QPoint(0, 16)) == QColor(Qt::magenta),
+            "Increasing logo size must enlarge the visible artwork");
+
+    view.setIdleLogoAppearance(50, true);
+    const auto shadowed = view.grab().toImage();
+    const auto belowLogo = center + QPoint(0, 16);
+    const auto transparentCorner = center + QPoint(-24, -11);
+    require(shadowed.pixelColor(center) == QColor(Qt::magenta) &&
+                shadowed.pixelColor(belowLogo).blue() < branded.pixelColor(belowLogo).blue() &&
+                shadowed.pixelColor(transparentCorner) == branded.pixelColor(transparentCorner),
+            "The drop shadow must follow the visible artwork through transparent areas");
+    view.setIdleLogoVisible(false);
+    require(view.grab().toImage() == still, "Playing audio-only karaoke must reveal the unbranded background");
+    view.setIdleLogoVisible(true);
+
+    QImage song(100, 100, QImage::Format_RGB32);
+    song.fill(Qt::yellow);
+    view.updateFrame(song);
+    require(view.grab().toImage().pixelColor(center) == QColor(Qt::yellow), "The logo must never cover lyrics or video");
+    view.clearFrame();
+    require(view.grab().toImage() == shadowed, "The idle logo and shadow must return after clearing playback");
+    view.setIdleLogoAppearance(50, false);
+    require(view.grab().toImage() == branded, "Turning off the shadow must restore the unshadowed logo");
+    view.setIdleLogo({});
+    require(view.grab().toImage() == still, "Clearing the logo must restore the unbranded background");
 }
 
 static void checkStopAndVolume(const QString &filename, MediaBackend::MediaType type)

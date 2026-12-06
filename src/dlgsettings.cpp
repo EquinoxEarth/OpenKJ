@@ -48,6 +48,29 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <QMediaDevices>
 
+namespace {
+
+QString browseDisplayImage(QWidget *parent, const QString &title, const QString &currentPath, bool allowVideo = false)
+{
+    const auto directory = currentPath.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)
+        : QFileInfo(currentPath).absolutePath();
+    QStringList patterns;
+    for (const auto &format : QImageReader::supportedImageFormats())
+        patterns.append(QStringLiteral("*.%1").arg(QString::fromLatin1(format)));
+    if (allowVideo)
+        patterns.append({"*.mp4", "*.mov", "*.m4v"});
+    const auto filter = allowVideo ? DlgSettings::tr("Images and videos (%1)") : DlgSettings::tr("Images (%1)");
+    const auto path = QFileDialog::getOpenFileName(parent, title, directory, filter.arg(patterns.join(' ')));
+    if (!path.isEmpty() && !(allowVideo && VideoDisplay::isBackgroundVideo(path)) && QImageReader(path).read().isNull()) {
+        QMessageBox::warning(parent, DlgSettings::tr("Image load error"), DlgSettings::tr("Could not open the selected image."));
+        return {};
+    }
+    return path;
+}
+
+} // namespace
+
 DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBackend, OKJSongbookAPI &songbookAPI,
                          QWidget *parent) :
         QDialog(parent),
@@ -208,6 +231,37 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
         emit bgModeChanged(mode);
     });
     connect(ui->lineEditCdgBackground, &QLineEdit::textChanged, this, updateBackgroundControls);
+    const auto showIdleLogoPath = [this](const QString &path) {
+        const bool hasLogo = !path.isEmpty();
+        ui->lineEditCdgIdleLogo->setText(path);
+        ui->lineEditCdgIdleLogo->setToolTip(path);
+        ui->pushButtonClearCdgIdleLogo->setEnabled(hasLogo);
+        ui->labelCdgIdleLogoSize->setEnabled(hasLogo);
+        ui->spinBoxCdgIdleLogoSize->setEnabled(hasLogo);
+        ui->checkBoxCdgIdleLogoShadow->setEnabled(hasLogo);
+    };
+    showIdleLogoPath(m_settings.cdgDisplayIdleLogo());
+    const auto setIdleLogoPath = [this, showIdleLogoPath](const QString &path) {
+        m_settings.setCdgDisplayIdleLogo(path);
+        showIdleLogoPath(path);
+        emit cdgIdleLogoChanged();
+    };
+    connect(ui->pushButtonBrowseCdgIdleLogo, &QPushButton::clicked, this, [this, setIdleLogoPath] {
+        const auto path = browseDisplayImage(this, tr("Select Singer Display logo"), m_settings.cdgDisplayIdleLogo());
+        if (!path.isEmpty())
+            setIdleLogoPath(path);
+    });
+    connect(ui->pushButtonClearCdgIdleLogo, &QPushButton::clicked, this, [setIdleLogoPath] { setIdleLogoPath({}); });
+    ui->spinBoxCdgIdleLogoSize->setValue(m_settings.cdgDisplayIdleLogoSize());
+    ui->checkBoxCdgIdleLogoShadow->setChecked(m_settings.cdgDisplayIdleLogoShadow());
+    connect(ui->spinBoxCdgIdleLogoSize, qOverload<int>(&QSpinBox::valueChanged), this, [this](int percent) {
+        m_settings.setCdgDisplayIdleLogoSize(percent);
+        emit cdgIdleLogoAppearanceChanged();
+    });
+    connect(ui->checkBoxCdgIdleLogoShadow, &QCheckBox::toggled, this, [this](bool enabled) {
+        m_settings.setCdgDisplayIdleLogoShadow(enabled);
+        emit cdgIdleLogoAppearanceChanged();
+    });
     ui->checkBoxFader->setChecked(m_settings.audioUseFader());
     ui->checkBoxDownmix->setChecked(m_settings.audioDownmix());
     ui->checkBoxSilenceDetection->setChecked(m_settings.audioDetectSilence());
@@ -570,25 +624,10 @@ void DlgSettings::setupRotationDisplayPage()
         };
         showImagePath((m_settings.*getter)());
         connect(browseImage, &QPushButton::clicked, this, [this, showImagePath, getter, setter, allowVideo] {
-            const auto currentPath = (m_settings.*getter)();
-            const auto directory = currentPath.isEmpty()
-                ? QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)
-                : QFileInfo(currentPath).absolutePath();
-            QStringList patterns;
-            for (const auto &format : QImageReader::supportedImageFormats())
-                patterns.append(QStringLiteral("*.%1").arg(QString::fromLatin1(format)));
-            if (allowVideo)
-                patterns.append({"*.mp4", "*.mov", "*.m4v"});
             const auto title = allowVideo ? tr("Select Rotation Display background") : tr("Select Rotation Display image");
-            const auto filter = allowVideo ? tr("Images and videos (%1)") : tr("Images (%1)");
-            const auto path = QFileDialog::getOpenFileName(this, title, directory, filter.arg(patterns.join(' ')));
+            const auto path = browseDisplayImage(this, title, (m_settings.*getter)(), allowVideo);
             if (path.isEmpty())
                 return;
-            const bool video = allowVideo && VideoDisplay::isBackgroundVideo(path);
-            if (!video && QImageReader(path).read().isNull()) {
-                QMessageBox::warning(this, tr("Image load error"), tr("Could not open the selected image."));
-                return;
-            }
             (m_settings.*setter)(path);
             showImagePath(path);
             emit rotationDisplaySettingsChanged();

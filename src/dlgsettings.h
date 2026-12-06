@@ -91,6 +91,8 @@ signals:
     void bgModeChanged(Settings::BgMode mode);
     void bgSlideShowDirChanged(QString dir);
     void cdgBgImageChanged();
+    void cdgIdleLogoChanged();
+    void cdgIdleLogoAppearanceChanged();
     void cdgOffsetsChanged();
     void cdgRemainBgColorChanged(QColor color);
     void cdgRemainEnabledChanged(bool enabled);

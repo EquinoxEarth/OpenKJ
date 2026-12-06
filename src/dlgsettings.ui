@@ -116,6 +116,9 @@
                 </item>
                 <item>
                  <layout class="QHBoxLayout" name="layoutKaraokeIntroTimedFade">
+                  <property name="spacing">
+                   <number>4</number>
+                  </property>
                   <item>
                    <widget class="QCheckBox" name="checkBoxKaraokeIntroTimedFade">
                     <property name="text">
@@ -126,10 +129,35 @@
                     </property>
                    </widget>
                   </item>
+                  <item alignment="Qt::AlignVCenter">
+                   <widget class="QFrame" name="dividerBeforeKaraokeIntroSilence">
+                    <property name="minimumSize">
+                     <size>
+                      <width>2</width>
+                      <height>14</height>
+                     </size>
+                    </property>
+                    <property name="maximumSize">
+                     <size>
+                      <width>2</width>
+                      <height>14</height>
+                     </size>
+                    </property>
+                    <property name="frameShape">
+                     <enum>QFrame::VLine</enum>
+                    </property>
+                    <property name="frameShadow">
+                     <enum>QFrame::Sunken</enum>
+                    </property>
+                   </widget>
+                  </item>
                   <item>
                    <widget class="QLabel" name="labelKaraokeIntroSilence">
                     <property name="text">
                      <string>Seconds of Silence</string>
+                    </property>
+                    <property name="indent">
+                     <number>4</number>
                     </property>
                     <property name="buddy">
                      <cstring>spinBoxKaraokeIntroSilence</cstring>

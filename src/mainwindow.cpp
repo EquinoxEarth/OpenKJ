@@ -727,8 +727,6 @@ void MainWindow::loadSettings() {
     else if (m_settings.mplxMode() == Multiplex_RightChannel)
         pushButtonMplxRightToggled(true);
     ui->actionAutoplay_mode->setChecked(m_settings.karaokeAutoAdvance());
-    m_mediaBackendKar.setEnforceAspectRatio(m_settings.enforceAspectRatio());
-    m_mediaBackendBm.setEnforceAspectRatio(m_settings.enforceAspectRatio());
     m_mediaBackendKar.setEqBypass(m_settings.eqKBypass());
     m_mediaBackendBm.setEqBypass(m_settings.eqBBypass());
     for (int band = 0; band < 10; band++) {
@@ -2070,8 +2068,13 @@ void MainWindow::actionSettingsTriggered() {
     connect(settingsDialog, &DlgSettings::shortcutsChanged, this, &MainWindow::shortcutsUpdated);
 
     connect(settingsDialog, &DlgSettings::treatAllSingersAsRegsChanged, this, &MainWindow::treatAllSingersAsRegsChanged);
-    connect(settingsDialog, &DlgSettings::enforceAspectRatioChanged, &m_mediaBackendKar, &MediaBackend::setEnforceAspectRatio);
-    connect(settingsDialog, &DlgSettings::enforceAspectRatioChanged, &m_mediaBackendBm, &MediaBackend::setEnforceAspectRatio);
+    connect(settingsDialog, &DlgSettings::videoRenderingChanged, this, [this] {
+        const QWidget *windows[] = {this, cdgWindow.get(), m_rotationDisplay.get()};
+        for (const auto *window : windows) {
+            for (auto *display : window->findChildren<VideoDisplay *>())
+                display->update();
+        }
+    });
     connect(settingsDialog, &DlgSettings::karaokeAutoAdvanceChanged, ui->actionAutoplay_mode, &QAction::setChecked);
     connect(settingsDialog, &DlgSettings::recordingMixLevelsChanged, &audioRecorder, &AudioRecorder::setMixLevels);
     connect(settingsDialog, &DlgSettings::audioOutputRoutingChanged, this, [this] {

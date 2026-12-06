@@ -19,7 +19,7 @@ class VideoDisplayFrame
 public:
     explicit VideoDisplayFrame(const QImage &image) : m_image(image) {}
     [[nodiscard]] bool isCdgSized() const { return m_image.size() == QSize(300, 216); }
-    QImage scaled(const QSize &bounds, bool prescaleCdg);
+    QImage scaled(const QSize &bounds, bool prescaleCdg, Qt::AspectRatioMode aspectRatio = Qt::KeepAspectRatio);
 
 private:
     QImage m_image;

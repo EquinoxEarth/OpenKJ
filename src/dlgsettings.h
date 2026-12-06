@@ -108,7 +108,7 @@ signals:
     void tickerOutputModeChanged();
     void shortcutsChanged();
     void karaokeAutoAdvanceChanged(bool enabled);
-    void enforceAspectRatioChanged(bool enabled);
+    void videoRenderingChanged();
     void treatAllSingersAsRegsChanged(bool enabled);
 
     void requestServerIntervalChanged(int interval);
@@ -146,8 +146,6 @@ private slots:
     void onSslErrors(QNetworkReply * reply);
     void on_pushButtonClearBgImg_clicked();
     void on_pushButtonSlideshowBrowse_clicked();
-    void on_rbSlideshow_toggled(bool checked);
-    void on_rbBgImage_toggled(bool checked);
     void on_lineEditApiKey_editingFinished();
     void on_checkBoxShowKAAAlert_toggled(bool checked);
     void on_checkBoxKAA_toggled(bool checked);
@@ -179,12 +177,10 @@ private slots:
     void on_checkBoxBreakOutputFollowsKaraoke_toggled(bool checked);
     void on_comboBoxPreviewAudioDevices_currentIndexChanged(int index);
     void on_checkBoxPreviewStartsMuted_toggled(bool checked);
-    void on_checkBoxEnforceAspectRatio_clicked(bool checked);
     void on_pushButtonApplyTickerMsg_clicked();
     void on_pushButtonResetDurationPos_clicked();
     void on_lineEditTickerMessage_returnPressed();
     void on_checkBoxHardwareAccel_toggled(bool checked);
-    void on_checkBoxCdgPrescaling_stateChanged(int arg1);
     void on_checkBoxCurrentSingerTop_toggled(bool checked);
 
     void keySequenceEditChanged(QKeySequence sequence);

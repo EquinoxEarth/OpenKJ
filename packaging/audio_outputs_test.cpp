@@ -374,6 +374,9 @@ static void checkSharedRendering()
     require(frame->scaled(QSize(300, 400), true) == image,
             "A smaller view must use its own fitted size and skip xBRZ below 2x");
 
+    Settings settings;
+    const bool previousAspectRatio = settings.enforceAspectRatio();
+    settings.setEnforceAspectRatio(true);
     VideoDisplay view;
     view.resize(bounds);
     view.updateSharedFrame(frame);
@@ -381,6 +384,13 @@ static void checkSharedRendering()
     require(rendered.pixelColor(0, 0) == QColor(Qt::black) &&
                 rendered.pixelColor(rendered.width() * 3 / 4, rendered.height() / 2) == QColor(Qt::blue),
             "Rendering must preserve centered letterboxing and image colors");
+    settings.setEnforceAspectRatio(false);
+    const auto stretched = view.grab().toImage();
+    require(stretched.pixelColor(stretched.width() * 3 / 4, 0) == QColor(Qt::blue),
+            "Turning off aspect ratio preservation must fill the former letterbox on the current frame");
+    settings.setEnforceAspectRatio(true);
+    require(view.grab().toImage() == rendered, "Turning aspect ratio preservation back on must restore letterboxing");
+    settings.setEnforceAspectRatio(previousAspectRatio);
     view.setBackground({});
     view.clearFrame();
     require(!view.hasActiveVideo() && view.grab().toImage() != rendered, "Clearing must release the rendered frame");

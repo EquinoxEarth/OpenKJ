@@ -326,7 +326,6 @@ public slots:
     void setEqLevel(const int &band, const int &level);
     void fadeInImmediate();
     void fadeOutImmediate();
-    void setEnforceAspectRatio(const bool &enforce) {}
 
 signals:
     // Emitted on the GUI thread after delivering the newest available frame.

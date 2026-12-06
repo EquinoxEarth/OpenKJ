@@ -7,9 +7,9 @@
 #include <algorithm>
 #include <cstdint>
 
-QImage VideoDisplayFrame::scaled(const QSize &bounds, bool prescaleCdg)
+QImage VideoDisplayFrame::scaled(const QSize &bounds, bool prescaleCdg, Qt::AspectRatioMode aspectRatio)
 {
-    const QSize targetSize = m_image.size().scaled(bounds, Qt::KeepAspectRatio);
+    const QSize targetSize = m_image.size().scaled(bounds, aspectRatio);
     int factor = 1;
     if (prescaleCdg && isCdgSized())
         factor = std::clamp(std::min(targetSize.width() / 300, targetSize.height() / 216), 1, 6);
@@ -35,7 +35,7 @@ QImage VideoDisplayFrame::scaled(const QSize &bounds, bool prescaleCdg)
         }
         scaled = enlarged.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     } else {
-        scaled = m_image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        scaled = m_image.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     }
 
     if (!scaled.isNull())
@@ -151,7 +151,8 @@ void VideoDisplay::paintEvent(QPaintEvent *event)
         if (!m_transparentFramePadding)
             painter.fillRect(event->rect(), Qt::black);
         const bool prescale = m_currentFrame->isCdgSized() && m_settings.cdgPrescalingEnabled();
-        const auto scaled = m_currentFrame->scaled(size(), prescale);
+        const auto aspectRatio = m_settings.enforceAspectRatio() ? Qt::KeepAspectRatio : Qt::IgnoreAspectRatio;
+        const auto scaled = m_currentFrame->scaled(size(), prescale, aspectRatio);
         int x = (width() - scaled.width()) / 2;
         int y = (height() - scaled.height()) / 2;
         painter.drawImage(x, y, scaled);

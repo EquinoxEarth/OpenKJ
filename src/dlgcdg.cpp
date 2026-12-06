@@ -51,6 +51,7 @@ DlgCdg::DlgCdg(MediaBackend &KaraokeBackend, MediaBackend &BreakBackend, QWidget
     m_fullScreen = m_settings.cdgWindowFullscreen();
     m_tWidget->setTextColor(m_settings.cdgRemainTextColor());
     m_tWidget->setBackgroundColor(m_settings.cdgRemainBgColor());
+    setSlideshowInterval(m_settings.slideShowInterval());
     applyBackgroundImageMode();
     showAlert(false);
     alertFontChanged(m_settings.karaokeAAAlertFont());
@@ -67,8 +68,6 @@ DlgCdg::DlgCdg(MediaBackend &KaraokeBackend, MediaBackend &BreakBackend, QWidget
     m_timerButtonShow.setInterval(1000);
     m_timerAlertCountdown.setInterval(1000);
     m_timer1s.start(1000);
-    if (m_settings.bgMode() == Settings::BG_MODE_SLIDESHOW)
-        m_timerSlideShow.start(static_cast<int>(m_settings.slideShowInterval() * 1000));
     ui->videoDisplayBm->hide();
     if (!m_settings.showCdgWindow())
         hide();
@@ -217,7 +216,9 @@ void DlgCdg::alertTxtColorChanged(const QColor &color)
 void DlgCdg::applyBackgroundImageMode()
 {
     const auto path = m_settings.cdgDisplayBackgroundImage();
-    const bool singleBackground = m_settings.bgMode() == Settings::BgMode::BG_MODE_IMAGE && QFile::exists(path);
+    const auto mode = m_settings.bgMode();
+    const auto slideshowDir = m_settings.bgSlideShowDir();
+    const bool singleBackground = mode == Settings::BG_MODE_IMAGE && QFile::exists(path);
     const bool video = singleBackground && VideoDisplay::isBackgroundVideo(path);
     updateBackgroundVideo(video ? path : QString{});
     if (singleBackground)
@@ -228,7 +229,7 @@ void DlgCdg::applyBackgroundImageMode()
         else
             ui->videoDisplayKar->setBackground(QPixmap(path));
     }
-    else if (m_settings.bgMode() == Settings::BgMode::BG_MODE_SLIDESHOW && QDir(m_settings.bgSlideShowDir()).exists())
+    else if (mode == Settings::BG_MODE_SLIDESHOW && !slideshowDir.isEmpty() && QDir(slideshowDir).exists())
     {
         m_timerSlideShow.start();
         slideShowMoveNext();

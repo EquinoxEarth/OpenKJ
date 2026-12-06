@@ -57,6 +57,9 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     m_pageSetupDone = false;
     networkManager = new QNetworkAccessManager(this);
     ui->setupUi(this);
+    // Let the tab pane paint the background behind the scrollable controls.
+    ui->scrollArea->viewport()->setAutoFillBackground(false);
+    ui->scrollAreaWidgetContents->setAutoFillBackground(false);
     m_settings.restoreWindowState(this);
     ui->checkBoxHardwareAccel->setChecked(m_settings.hardwareAccelEnabled());
     setFont(m_settings.applicationFont());
@@ -164,24 +167,39 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
                                 QString::number(clr.blue())));
     ui->btnDurationBgColor->setStyleSheet(ss);
 
-    if (m_settings.tickerFullRotation()) {
+    if (m_settings.tickerFullRotation())
         ui->radioButtonFullRotation->setChecked(true);
-        ui->spinBoxTickerSingers->setEnabled(false);
-    } else {
+    else
         ui->radioButtonPartialRotation->setChecked(true);
-        ui->spinBoxTickerSingers->setEnabled(true);
-    }
     ui->spinBoxTickerSingers->setValue(m_settings.tickerShowNumSingers());
     ui->groupBoxRequestServer->setChecked(m_settings.requestServerEnabled());
     ui->lineEditUrl->setText(m_settings.requestServerUrl());
     ui->lineEditApiKey->setText(m_settings.requestServerApiKey());
     ui->checkBoxIgnoreCertErrors->setChecked(m_settings.requestServerIgnoreCertErrors());
-    if ((m_settings.bgMode() == m_settings.BG_MODE_IMAGE) || (m_settings.bgSlideShowDir() == ""))
-        ui->rbBgImage->setChecked(true);
-    else
+    if (m_settings.bgMode() == Settings::BG_MODE_SLIDESHOW)
         ui->rbSlideshow->setChecked(true);
+    else
+        ui->rbBgImage->setChecked(true);
     ui->lineEditCdgBackground->setText(m_settings.cdgDisplayBackgroundImage());
     ui->lineEditSlideshowDir->setText(m_settings.bgSlideShowDir());
+    const auto updateBackgroundControls = [this] {
+        const bool slideshow = ui->rbSlideshow->isChecked();
+        ui->lineEditCdgBackground->setEnabled(!slideshow);
+        ui->pushButtonBrowse->setEnabled(!slideshow);
+        ui->pushButtonClearBgImg->setEnabled(!slideshow && !ui->lineEditCdgBackground->text().isEmpty());
+        ui->lineEditSlideshowDir->setEnabled(slideshow);
+        ui->pushButtonSlideshowBrowse->setEnabled(slideshow);
+        ui->labelSlideshowInterval->setEnabled(slideshow);
+        ui->spinBoxSlideshowInterval->setEnabled(slideshow);
+    };
+    updateBackgroundControls();
+    connect(ui->rbSlideshow, &QRadioButton::toggled, this, [this, updateBackgroundControls](bool slideshow) {
+        const auto mode = slideshow ? Settings::BG_MODE_SLIDESHOW : Settings::BG_MODE_IMAGE;
+        m_settings.setBgMode(mode);
+        updateBackgroundControls();
+        emit bgModeChanged(mode);
+    });
+    connect(ui->lineEditCdgBackground, &QLineEdit::textChanged, this, updateBackgroundControls);
     ui->checkBoxFader->setChecked(m_settings.audioUseFader());
     ui->checkBoxDownmix->setChecked(m_settings.audioDownmix());
     ui->checkBoxSilenceDetection->setChecked(m_settings.audioDetectSilence());
@@ -249,6 +267,18 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     ui->lineEditOutputDir->setText(m_settings.recordingOutputDir());
     ui->cbxTickerShowRotationInfo->setChecked(m_settings.tickerShowRotationInfo());
     ui->groupBoxTicker->setChecked(m_settings.tickerEnabled());
+    const auto updateTickerRotationControls = [this] {
+        const bool showRotation = ui->groupBoxTicker->isChecked() && ui->cbxTickerShowRotationInfo->isChecked();
+        const bool showCount = showRotation && ui->radioButtonPartialRotation->isChecked();
+        ui->radioButtonFullRotation->setEnabled(showRotation);
+        ui->radioButtonPartialRotation->setEnabled(showRotation);
+        ui->spinBoxTickerSingers->setEnabled(showCount);
+        ui->labelTickerSingers->setEnabled(showCount);
+    };
+    updateTickerRotationControls();
+    connect(ui->groupBoxTicker, &QGroupBox::toggled, this, updateTickerRotationControls);
+    connect(ui->cbxTickerShowRotationInfo, &QCheckBox::toggled, this, updateTickerRotationControls);
+    connect(ui->radioButtonPartialRotation, &QRadioButton::toggled, this, updateTickerRotationControls);
     ui->lineEditTickerMessage->setText(m_settings.tickerCustomString());
     ui->fontComboBox->setFont(m_settings.applicationFont());
     ui->spinBoxAppFontSize->setValue(m_settings.applicationFont().pointSize());
@@ -292,7 +322,14 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     tickerCustomStringChanged();
     tickerSpeedChanged();
     connect(ui->checkBoxTreatAllSingersAsRegs, &QCheckBox::toggled, this, &DlgSettings::treatAllSingersAsRegsChanged);
-    connect(ui->checkBoxEnforceAspectRatio, &QCheckBox::toggled, this, &DlgSettings::enforceAspectRatioChanged);
+    connect(ui->checkBoxEnforceAspectRatio, &QCheckBox::toggled, this, [this](bool checked) {
+        m_settings.setEnforceAspectRatio(checked);
+        emit videoRenderingChanged();
+    });
+    connect(ui->checkBoxCdgPrescaling, &QCheckBox::toggled, this, [this](bool checked) {
+        m_settings.setCdgPrescalingEnabled(checked);
+        emit videoRenderingChanged();
+    });
     connect(ui->spinBoxCdgOffsetTop, qOverload<int>(&QSpinBox::valueChanged), &m_settings, &Settings::setCdgOffsetTop);
     connect(ui->spinBoxCdgOffsetTop, qOverload<int>(&QSpinBox::valueChanged), this, &DlgSettings::cdgOffsetsChanged);
     connect(ui->spinBoxCdgOffsetBottom, qOverload<int>(&QSpinBox::valueChanged), &m_settings,
@@ -793,7 +830,6 @@ void DlgSettings::on_radioButtonFullRotation_toggled(bool checked) {
     if (!m_pageSetupDone)
         return;
     m_settings.setTickerFullRotation(checked);
-    ui->spinBoxTickerSingers->setEnabled(!checked);
     emit tickerOutputModeChanged();
 }
 
@@ -970,22 +1006,6 @@ void DlgSettings::on_pushButtonSlideshowBrowse_clicked() {
         emit bgSlideShowDirChanged(dirName);
         ui->lineEditSlideshowDir->setText(dirName);
     }
-}
-
-void DlgSettings::on_rbSlideshow_toggled(bool checked) {
-    if (!m_pageSetupDone)
-        return;
-    Settings::BgMode mode = (checked) ? m_settings.BG_MODE_SLIDESHOW : m_settings.BG_MODE_IMAGE;
-    m_settings.setBgMode(mode);
-    emit bgModeChanged(mode);
-}
-
-void DlgSettings::on_rbBgImage_toggled(bool checked) {
-    if (!m_pageSetupDone)
-        return;
-    Settings::BgMode mode = (checked) ? m_settings.BG_MODE_IMAGE : m_settings.BG_MODE_SLIDESHOW;
-    m_settings.setBgMode(mode);
-    emit bgModeChanged(mode);
 }
 
 void DlgSettings::on_lineEditApiKey_editingFinished() {
@@ -1331,10 +1351,6 @@ void DlgSettings::on_checkBoxPreviewStartsMuted_toggled(bool checked) {
         m_settings.setPreviewStartsMuted(checked);
 }
 
-void DlgSettings::on_checkBoxEnforceAspectRatio_clicked(bool checked) {
-    m_settings.setEnforceAspectRatio(checked);
-}
-
 void DlgSettings::on_pushButtonApplyTickerMsg_clicked() {
     m_settings.setTickerCustomString(ui->lineEditTickerMessage->text());
     emit tickerCustomStringChanged();
@@ -1354,15 +1370,6 @@ void DlgSettings::on_checkBoxHardwareAccel_toggled(bool checked) {
     if (!m_pageSetupDone)
         return;
     m_settings.setHardwareAccelEnabled(checked);
-}
-
-void DlgSettings::on_checkBoxCdgPrescaling_stateChanged(int arg1) {
-    if (!m_pageSetupDone)
-        return;
-    if (arg1 == 0)
-        m_settings.setCdgPrescalingEnabled(false);
-    else
-        m_settings.setCdgPrescalingEnabled(true);
 }
 
 void DlgSettings::on_checkBoxCurrentSingerTop_toggled(bool checked) {

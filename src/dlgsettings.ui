@@ -535,6 +535,9 @@
            <layout class="QVBoxLayout" name="verticalLayout_6">
             <item>
              <widget class="QScrollArea" name="scrollArea">
+              <property name="frameShape">
+               <enum>QFrame::NoFrame</enum>
+              </property>
               <property name="widgetResizable">
                <bool>true</bool>
               </property>
@@ -548,255 +551,252 @@
                 </rect>
                </property>
                <layout class="QVBoxLayout" name="verticalLayout_11">
+                <property name="leftMargin">
+                 <number>0</number>
+                </property>
+                <property name="topMargin">
+                 <number>0</number>
+                </property>
+                <property name="rightMargin">
+                 <number>0</number>
+                </property>
+                <property name="bottomMargin">
+                 <number>0</number>
+                </property>
                 <item>
-                 <widget class="QCheckBox" name="checkBoxHardwareAccel">
-                  <property name="text">
-                   <string>Use Hardware Video Acceleration (requires program restart)</string>
-                  </property>
-                 </widget>
-                </item>
-                <item>
-                  <widget class="QCheckBox" name="checkBoxCdgPrescaling">
-                   <property name="toolTip">
-                    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Smooths out 16-color pixel art lyrics into clean, anti-aliased vector curves using real-time edge-directed interpolation (AI Waifu2x/Real-ESRGAN simulation).&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-                   </property>
-                   <property name="text">
-                    <string>Enable CDG upscaling (AI Waifu2x/Real-ESRGAN look, requires restart)</string>
-                   </property>
-                  </widget>
-                </item>
-                <item>
-                 <widget class="QCheckBox" name="checkBoxEnforceAspectRatio">
-                  <property name="toolTip">
-                   <string>If enabled, videos will respect the source aspect ratio when being stretched to fit the window.</string>
-                  </property>
-                  <property name="text">
-                   <string>Enforce Aspect Ratio</string>
-                  </property>
-                 </widget>
-                </item>
-                <item>
-                 <widget class="QGroupBox" name="groupBox_8">
-                  <property name="minimumSize">
-                   <size>
-                    <width>0</width>
-                    <height>0</height>
-                   </size>
-                  </property>
+                 <widget class="QGroupBox" name="groupBoxVideoRendering">
                   <property name="title">
-                   <string>Video Offset Adjustments</string>
+                   <string>Rendering</string>
                   </property>
-                  <layout class="QVBoxLayout" name="verticalLayout_27">
+                  <layout class="QVBoxLayout" name="videoRenderingLayout">
                    <item>
-                    <layout class="QGridLayout" name="gridLayout_2">
-                     <property name="topMargin">
-                      <number>0</number>
+                    <widget class="QCheckBox" name="checkBoxHardwareAccel">
+                     <property name="text">
+                      <string>Use hardware video acceleration (requires restart)</string>
                      </property>
-                     <item row="1" column="2">
-                      <widget class="QSpinBox" name="spinBoxCdgOffsetTop">
-                       <property name="maximum">
-                        <number>1024</number>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="0" column="2">
-                      <widget class="QLabel" name="label_35">
-                       <property name="text">
-                        <string>Top</string>
-                       </property>
-                       <property name="alignment">
-                        <set>Qt::AlignCenter</set>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="2" column="3">
-                      <widget class="QSpinBox" name="spinBoxCdgOffsetRight">
-                       <property name="maximum">
-                        <number>1024</number>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="2" column="0">
-                      <widget class="QLabel" name="label_36">
-                       <property name="text">
-                        <string>Left</string>
-                       </property>
-                       <property name="alignment">
-                        <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="2" column="1">
-                      <widget class="QSpinBox" name="spinBoxCdgOffsetLeft">
-                       <property name="maximum">
-                        <number>1024</number>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="3" column="2">
-                      <widget class="QSpinBox" name="spinBoxCdgOffsetBottom">
-                       <property name="maximum">
-                        <number>1024</number>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="2" column="4">
-                      <widget class="QLabel" name="label_37">
-                       <property name="text">
-                        <string>Right</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="2" column="5">
-                      <spacer name="horizontalSpacer_18">
-                       <property name="orientation">
-                        <enum>Qt::Horizontal</enum>
-                       </property>
-                       <property name="sizeHint" stdset="0">
-                        <size>
-                         <width>40</width>
-                         <height>20</height>
-                        </size>
-                       </property>
-                      </spacer>
-                     </item>
-                     <item row="4" column="2">
-                      <widget class="QLabel" name="label_38">
-                       <property name="text">
-                        <string>Bottom</string>
-                       </property>
-                       <property name="alignment">
-                        <set>Qt::AlignCenter</set>
-                       </property>
-                      </widget>
-                     </item>
-                    </layout>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QCheckBox" name="checkBoxCdgPrescaling">
+                     <property name="toolTip">
+                      <string>Smooths the edges of CD+G lyrics when enlarged.</string>
+                     </property>
+                     <property name="text">
+                      <string>Smooth CD+G lyrics when upscaling</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QCheckBox" name="checkBoxEnforceAspectRatio">
+                     <property name="toolTip">
+                      <string>Turn this off to stretch playback video to fill its display area.</string>
+                     </property>
+                     <property name="text">
+                      <string>Keep original aspect ratio</string>
+                     </property>
+                    </widget>
                    </item>
                   </layout>
                  </widget>
                 </item>
                 <item>
-                 <layout class="QVBoxLayout" name="verticalLayout_12">
-                  <property name="topMargin">
-                   <number>10</number>
+                 <widget class="QGroupBox" name="groupBoxVideoMargins">
+                  <property name="title">
+                   <string>Fullscreen margins</string>
                   </property>
-                  <property name="bottomMargin">
-                   <number>10</number>
+                  <property name="toolTip">
+                   <string>Add space around the edges of the fullscreen singer window.</string>
                   </property>
-                  <item>
-                   <layout class="QHBoxLayout" name="horizontalLayout_8">
-                    <property name="topMargin">
-                     <number>0</number>
-                    </property>
-                    <item>
-                     <widget class="QRadioButton" name="rbBgImage">
-                      <property name="text">
-                       <string>Background image or video</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QLineEdit" name="lineEditCdgBackground"/>
-                    </item>
-                    <item>
-                     <widget class="QPushButton" name="pushButtonClearBgImg">
-                      <property name="text">
-                       <string/>
-                      </property>
-                      <property name="icon">
-                       <iconset theme="edit-clear-all">
-                        <normaloff>.</normaloff>.</iconset>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QPushButton" name="pushButtonBrowse">
-                      <property name="text">
-                       <string>Browse</string>
-                      </property>
-                     </widget>
-                    </item>
-                   </layout>
-                  </item>
-                  <item>
-                   <layout class="QHBoxLayout" name="horizontalLayout_10">
-                    <property name="topMargin">
-                     <number>10</number>
-                    </property>
-                    <item>
-                     <widget class="QRadioButton" name="rbSlideshow">
-                      <property name="text">
-                       <string>Slideshow Directory</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QLineEdit" name="lineEditSlideshowDir"/>
-                    </item>
-                    <item>
-                     <widget class="QPushButton" name="pushButtonSlideshowBrowse">
-                      <property name="text">
-                       <string>Browse</string>
-                      </property>
-                     </widget>
-                    </item>
-                   </layout>
-                  </item>
-                  <item>
-                   <layout class="QHBoxLayout" name="horizontalLayout_22">
-                    <property name="leftMargin">
-                     <number>20</number>
-                    </property>
-                    <property name="topMargin">
-                     <number>0</number>
-                    </property>
-                    <item>
-                     <widget class="QLabel" name="label">
-                      <property name="text">
-                       <string>Slideshow Interval</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QSpinBox" name="spinBoxSlideshowInterval">
-                      <property name="suffix">
-                       <string> seconds</string>
-                      </property>
-                      <property name="minimum">
-                       <number>5</number>
-                      </property>
-                      <property name="maximum">
-                       <number>300</number>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <spacer name="horizontalSpacer_19">
-                      <property name="orientation">
-                       <enum>Qt::Horizontal</enum>
-                      </property>
-                      <property name="sizeHint" stdset="0">
-                       <size>
-                        <width>40</width>
-                        <height>20</height>
-                       </size>
-                      </property>
-                     </spacer>
-                    </item>
-                   </layout>
-                  </item>
-                 </layout>
+                  <layout class="QGridLayout" name="videoMarginsLayout" columnstretch="0,1,0,1">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="labelVideoMarginTop">
+                     <property name="text">
+                      <string>Top</string>
+                     </property>
+                     <property name="buddy">
+                      <cstring>spinBoxCdgOffsetTop</cstring>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1" alignment="Qt::AlignLeft">
+                    <widget class="QSpinBox" name="spinBoxCdgOffsetTop">
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="maximum">
+                      <number>1024</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QLabel" name="labelVideoMarginBottom">
+                     <property name="text">
+                      <string>Bottom</string>
+                     </property>
+                     <property name="buddy">
+                      <cstring>spinBoxCdgOffsetBottom</cstring>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3" alignment="Qt::AlignLeft">
+                    <widget class="QSpinBox" name="spinBoxCdgOffsetBottom">
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="maximum">
+                      <number>1024</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="labelVideoMarginLeft">
+                     <property name="text">
+                      <string>Left</string>
+                     </property>
+                     <property name="buddy">
+                      <cstring>spinBoxCdgOffsetLeft</cstring>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1" alignment="Qt::AlignLeft">
+                    <widget class="QSpinBox" name="spinBoxCdgOffsetLeft">
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="maximum">
+                      <number>1024</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="2">
+                    <widget class="QLabel" name="labelVideoMarginRight">
+                     <property name="text">
+                      <string>Right</string>
+                     </property>
+                     <property name="buddy">
+                      <cstring>spinBoxCdgOffsetRight</cstring>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="3" alignment="Qt::AlignLeft">
+                    <widget class="QSpinBox" name="spinBoxCdgOffsetRight">
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="maximum">
+                      <number>1024</number>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupBoxVideoBackground">
+                  <property name="title">
+                   <string>Singer window background</string>
+                  </property>
+                  <layout class="QGridLayout" name="videoBackgroundLayout" columnstretch="0,1,0,0">
+                   <item row="0" column="0">
+                    <widget class="QRadioButton" name="rbBgImage">
+                     <property name="text">
+                      <string>Image or video</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QLineEdit" name="lineEditCdgBackground">
+                     <property name="accessibleName">
+                      <string>Background file</string>
+                     </property>
+                     <property name="placeholderText">
+                      <string>Use default background</string>
+                     </property>
+                     <property name="readOnly">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QPushButton" name="pushButtonBrowse">
+                     <property name="text">
+                      <string>Browse…</string>
+                     </property>
+                     <property name="accessibleName">
+                      <string>Browse for a background image or video</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3">
+                    <widget class="QPushButton" name="pushButtonClearBgImg">
+                     <property name="text">
+                      <string>Clear</string>
+                     </property>
+                     <property name="toolTip">
+                      <string>Restore the default background.</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QRadioButton" name="rbSlideshow">
+                     <property name="text">
+                      <string>Slideshow</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QLineEdit" name="lineEditSlideshowDir">
+                     <property name="accessibleName">
+                      <string>Slideshow folder</string>
+                     </property>
+                     <property name="placeholderText">
+                      <string>No folder selected</string>
+                     </property>
+                     <property name="readOnly">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="2">
+                    <widget class="QPushButton" name="pushButtonSlideshowBrowse">
+                     <property name="text">
+                      <string>Browse…</string>
+                     </property>
+                     <property name="accessibleName">
+                      <string>Browse for a slideshow folder</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="0">
+                    <widget class="QLabel" name="labelSlideshowInterval">
+                     <property name="text">
+                      <string>Slideshow interval</string>
+                     </property>
+                     <property name="buddy">
+                      <cstring>spinBoxSlideshowInterval</cstring>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="1" alignment="Qt::AlignLeft">
+                    <widget class="QSpinBox" name="spinBoxSlideshowInterval">
+                     <property name="suffix">
+                      <string> seconds</string>
+                     </property>
+                     <property name="minimum">
+                      <number>5</number>
+                     </property>
+                     <property name="maximum">
+                      <number>300</number>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
                 </item>
                 <item>
                  <widget class="QGroupBox" name="groupBoxTicker">
-                  <property name="sizePolicy">
-                   <sizepolicy hsizetype="Preferred" vsizetype="MinimumExpanding">
-                    <horstretch>0</horstretch>
-                    <verstretch>0</verstretch>
-                   </sizepolicy>
-                  </property>
                   <property name="title">
-                   <string>Ticker</string>
+                   <string>Show ticker</string>
                   </property>
                   <property name="checkable">
                    <bool>true</bool>
@@ -818,30 +818,20 @@
                       </widget>
                      </item>
                      <item>
-                      <spacer name="horizontalSpacer_2">
-                       <property name="orientation">
-                        <enum>Qt::Horizontal</enum>
-                       </property>
-                       <property name="sizeType">
-                        <enum>QSizePolicy::Fixed</enum>
-                       </property>
-                       <property name="sizeHint" stdset="0">
-                        <size>
-                         <width>40</width>
-                         <height>20</height>
-                        </size>
-                       </property>
-                      </spacer>
-                     </item>
-                     <item>
                       <widget class="QLabel" name="label_3">
                        <property name="text">
-                        <string>Text Color</string>
+                        <string>Text color</string>
+                       </property>
+                       <property name="buddy">
+                        <cstring>pushButtonTextColor</cstring>
                        </property>
                       </widget>
                      </item>
                      <item>
                       <widget class="QPushButton" name="pushButtonTextColor">
+                       <property name="accessibleName">
+                        <string>Ticker text color</string>
+                       </property>
                        <property name="styleSheet">
                         <string notr="true">QPushButton {
     border: 2px solid #8f8f91;
@@ -878,30 +868,20 @@ QPushButton:default {
                       </widget>
                      </item>
                      <item>
-                      <spacer name="horizontalSpacer_3">
-                       <property name="orientation">
-                        <enum>Qt::Horizontal</enum>
-                       </property>
-                       <property name="sizeType">
-                        <enum>QSizePolicy::Fixed</enum>
-                       </property>
-                       <property name="sizeHint" stdset="0">
-                        <size>
-                         <width>40</width>
-                         <height>20</height>
-                        </size>
-                       </property>
-                      </spacer>
-                     </item>
-                     <item>
                       <widget class="QLabel" name="label_4">
                        <property name="text">
-                        <string>Background Color</string>
+                        <string>Background color</string>
+                       </property>
+                       <property name="buddy">
+                        <cstring>pushButtonBgColor</cstring>
                        </property>
                       </widget>
                      </item>
                      <item>
                       <widget class="QPushButton" name="pushButtonBgColor">
+                       <property name="accessibleName">
+                        <string>Ticker background color</string>
+                       </property>
                        <property name="styleSheet">
                         <string notr="true">QPushButton {
     border: 2px solid #8f8f91;
@@ -962,6 +942,9 @@ QPushButton:default {
                        <property name="text">
                         <string>Speed</string>
                        </property>
+                       <property name="buddy">
+                        <cstring>horizontalSliderTickerSpeed</cstring>
+                       </property>
                       </widget>
                      </item>
                      <item>
@@ -988,7 +971,7 @@ QPushButton:default {
                    <item>
                     <widget class="QCheckBox" name="cbxTickerShowRotationInfo">
                      <property name="text">
-                      <string>Show rotation info</string>
+                      <string>Show rotation information</string>
                      </property>
                     </widget>
                    </item>
@@ -1003,7 +986,7 @@ QPushButton:default {
                      <item>
                       <widget class="QRadioButton" name="radioButtonFullRotation">
                        <property name="text">
-                        <string>Show Full Rotation</string>
+                        <string>Show full rotation</string>
                        </property>
                       </widget>
                      </item>
@@ -1015,12 +998,19 @@ QPushButton:default {
                       </widget>
                      </item>
                      <item>
-                      <widget class="QSpinBox" name="spinBoxTickerSingers"/>
+                      <widget class="QSpinBox" name="spinBoxTickerSingers">
+                       <property name="accessibleName">
+                        <string>Number of upcoming singers</string>
+                       </property>
+                      </widget>
                      </item>
                      <item>
-                      <widget class="QLabel" name="label_5">
+                      <widget class="QLabel" name="labelTickerSingers">
                        <property name="text">
                         <string>singers</string>
+                       </property>
+                       <property name="buddy">
+                        <cstring>spinBoxTickerSingers</cstring>
                        </property>
                       </widget>
                      </item>
@@ -1047,7 +1037,10 @@ QPushButton:default {
                      <item>
                       <widget class="QLabel" name="label_8">
                        <property name="text">
-                        <string>Custom Message</string>
+                        <string>Custom message</string>
+                       </property>
+                       <property name="buddy">
+                        <cstring>lineEditTickerMessage</cstring>
                        </property>
                       </widget>
                      </item>
@@ -1079,7 +1072,10 @@ QPushButton:default {
                    </sizepolicy>
                   </property>
                   <property name="title">
-                   <string>Show duration remaining on singer display for karaoke tracks</string>
+                   <string>Show time remaining</string>
+                  </property>
+                  <property name="toolTip">
+                   <string>Show the remaining karaoke track time on the singer window.</string>
                   </property>
                   <property name="checkable">
                    <bool>true</bool>
@@ -1093,30 +1089,20 @@ QPushButton:default {
                     </widget>
                    </item>
                    <item>
-                    <spacer name="horizontalSpacer_15">
-                     <property name="orientation">
-                      <enum>Qt::Horizontal</enum>
-                     </property>
-                     <property name="sizeType">
-                      <enum>QSizePolicy::Fixed</enum>
-                     </property>
-                     <property name="sizeHint" stdset="0">
-                      <size>
-                       <width>40</width>
-                       <height>20</height>
-                      </size>
-                     </property>
-                    </spacer>
-                   </item>
-                   <item>
                     <widget class="QLabel" name="label_31">
                      <property name="text">
-                      <string>Text Color</string>
+                      <string>Text color</string>
+                     </property>
+                     <property name="buddy">
+                      <cstring>btnDurationFontColor</cstring>
                      </property>
                     </widget>
                    </item>
                    <item>
                     <widget class="QPushButton" name="btnDurationFontColor">
+                     <property name="accessibleName">
+                      <string>Time remaining text color</string>
+                     </property>
                      <property name="styleSheet">
                       <string notr="true">QPushButton {
     border: 2px solid #8f8f91;
@@ -1147,30 +1133,20 @@ QPushButton:default {
                     </widget>
                    </item>
                    <item>
-                    <spacer name="horizontalSpacer_16">
-                     <property name="orientation">
-                      <enum>Qt::Horizontal</enum>
-                     </property>
-                     <property name="sizeType">
-                      <enum>QSizePolicy::Fixed</enum>
-                     </property>
-                     <property name="sizeHint" stdset="0">
-                      <size>
-                       <width>40</width>
-                       <height>20</height>
-                      </size>
-                     </property>
-                    </spacer>
-                   </item>
-                   <item>
                     <widget class="QLabel" name="label_32">
                      <property name="text">
-                      <string>Background Color</string>
+                      <string>Background color</string>
+                     </property>
+                     <property name="buddy">
+                      <cstring>btnDurationBgColor</cstring>
                      </property>
                     </widget>
                    </item>
                    <item>
                     <widget class="QPushButton" name="btnDurationBgColor">
+                     <property name="accessibleName">
+                      <string>Time remaining background color</string>
+                     </property>
                      <property name="styleSheet">
                       <string notr="true">QPushButton {
     border: 2px solid #8f8f91;
@@ -1219,12 +1195,25 @@ QPushButton:default {
                       <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Reset duration display location to default.  Use this if the duration gets hidden due to a resolution or window size change.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                      </property>
                      <property name="text">
-                      <string>Reset Position</string>
+                      <string>Reset position</string>
                      </property>
                     </widget>
                    </item>
                   </layout>
                  </widget>
+                </item>
+                <item>
+                 <spacer name="videoSettingsSpacer">
+                  <property name="orientation">
+                   <enum>Qt::Vertical</enum>
+                  </property>
+                  <property name="sizeHint" stdset="0">
+                   <size>
+                    <width>0</width>
+                    <height>0</height>
+                   </size>
+                  </property>
+                 </spacer>
                 </item>
                </layout>
               </widget>

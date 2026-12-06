@@ -758,7 +758,7 @@
            <attribute name="title">
             <string>Display</string>
            </attribute>
-           <layout class="QVBoxLayout" name="verticalLayout_19">
+           <layout class="QVBoxLayout" name="verticalLayout_19" stretch="0,0,1">
             <item>
              <layout class="QHBoxLayout" name="horizontalLayout_17">
               <item>
@@ -851,17 +851,7 @@
              </layout>
             </item>
             <item>
-             <spacer name="verticalSpacer_5">
-              <property name="orientation">
-               <enum>Qt::Vertical</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>20</width>
-                <height>40</height>
-               </size>
-              </property>
-             </spacer>
+             <widget class="QTabWidget" name="displayTabs"/>
             </item>
            </layout>
           </widget>

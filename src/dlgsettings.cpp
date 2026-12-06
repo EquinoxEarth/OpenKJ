@@ -59,6 +59,10 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     m_pageSetupDone = false;
     networkManager = new QNetworkAccessManager(this);
     ui->setupUi(this);
+    const int singerDisplayIndex = ui->tabWidgetMain->indexOf(ui->tabWidgetPage2);
+    const QString singerDisplayTitle = ui->tabWidgetMain->tabText(singerDisplayIndex);
+    ui->tabWidgetMain->removeTab(singerDisplayIndex);
+    ui->displayTabs->addTab(ui->tabWidgetPage2, singerDisplayTitle);
     // Let the tab pane paint the background behind the scrollable controls.
     ui->scrollArea->viewport()->setAutoFillBackground(false);
     ui->scrollAreaWidgetContents->setAutoFillBackground(false);
@@ -602,7 +606,7 @@ void DlgSettings::setupRotationDisplayPage()
     addImage(tr("Idle image (lyrics/video pane)"), &Settings::rotationDisplayIdleImage, &Settings::setRotationDisplayIdleImage);
     layout->addWidget(appearance);
     layout->addStretch();
-    auto *tab = new QWidget(ui->tabWidgetMain);
+    auto *tab = new QWidget(ui->displayTabs);
     auto *tabLayout = new QVBoxLayout(tab);
     tabLayout->setContentsMargins(0, 0, 0, 0);
     auto *scroll = new QScrollArea(tab);
@@ -613,8 +617,7 @@ void DlgSettings::setupRotationDisplayPage()
     scroll->viewport()->setAutoFillBackground(false);
     page->setAutoFillBackground(false);
     tabLayout->addWidget(scroll);
-    const int singerDisplayTabIndex = ui->tabWidgetMain->indexOf(ui->tabWidgetPage2);
-    ui->tabWidgetMain->insertTab(singerDisplayTabIndex + 1, tab, tr("Rotation Display"));
+    ui->displayTabs->addTab(tab, tr("Rotation Display"));
 }
 
 DlgSettings::~DlgSettings() {

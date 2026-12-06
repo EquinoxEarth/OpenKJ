@@ -847,7 +847,7 @@ void AnalyticsTab::updateTrackingControl(const QString &error)
     else if (m_trackingActive)
         m_trackingStatus->setText(tr("Recording the current session."));
     else
-        m_trackingStatus->setText(tr("Lifetime song plays continue."));
+        m_trackingStatus->clear();
     m_trackingStatus->setToolTip(error);
 }
 

@@ -2080,13 +2080,18 @@ void MainWindow::actionSettingsTriggered() {
         for (auto *preview : findChildren<DlgVideoPreview *>())
             preview->validateAudioOutput(activeOutputs);
     });
-    connect(settingsDialog, &DlgSettings::karaokeNormalizationChanged, this, [this](bool enabled) {
-        updateNormalizationStatus(enabled);
+    const auto setLibraryNormalizationEnabled = [this](bool enabled) {
         if (enabled)
             startLibraryNormalization();
         else
             stopLibraryNormalization();
         updateDatabaseStatus();
+    };
+    connect(settingsDialog, &DlgSettings::backgroundNormalizationScanChanged, this, setLibraryNormalizationEnabled);
+    connect(settingsDialog, &DlgSettings::karaokeNormalizationChanged, this,
+            [this, setLibraryNormalizationEnabled](bool enabled) {
+        updateNormalizationStatus(enabled);
+        setLibraryNormalizationEnabled(enabled);
     });
     connect(settingsDialog, &DlgSettings::audioUseFaderChanged, &m_mediaBackendKar, &MediaBackend::setUseFader);
     connect(settingsDialog, &DlgSettings::audioSilenceDetectChanged, &m_mediaBackendKar,
@@ -4152,7 +4157,7 @@ void MainWindow::connectDurationScanStatus() {
 void MainWindow::startLibraryNormalization()
 {
     if (m_shuttingDown || m_libraryLoadFailed || m_libraryNormalizationControl ||
-        !m_settings.normalizeKaraokeAudio() || m_timerLazyDurationStart.isActive() ||
+        !m_settings.normalizeKaraokeAudio() || !m_settings.dbScanNormalization() || m_timerLazyDurationStart.isActive() ||
         m_karaokeSongsModel.isLoading() || (requestsDialog && requestsDialog->isLibraryLoading()) ||
         m_durationScanState == DurationScanState::Selecting || m_durationScanState == DurationScanState::Scanning)
         return;

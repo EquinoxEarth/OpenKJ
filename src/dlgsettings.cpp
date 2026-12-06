@@ -92,6 +92,7 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     ui->tabWidgetMain->setCurrentIndex(0);
     ui->checkBoxDbSkipValidation->setChecked(m_settings.dbSkipValidation());
     ui->checkBoxLazyLoadDurations->setChecked(m_settings.dbLazyLoadDurations());
+    ui->checkBoxScanNormalization->setChecked(m_settings.dbScanNormalization());
     ui->checkBoxMonitorDirs->setChecked(m_settings.dbDirectoryWatchEnabled());
     ui->groupBoxShowDuration->setChecked(m_settings.cdgRemainEnabled());
     ui->cbxRotShowNextSong->setChecked(m_settings.rotationShowNextSong());
@@ -328,6 +329,10 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
             &Settings::setUpdatesBranch);
     connect(ui->checkBoxDbSkipValidation, &QCheckBox::toggled, &m_settings, &Settings::dbSetSkipValidation);
     connect(ui->checkBoxLazyLoadDurations, &QCheckBox::toggled, &m_settings, &Settings::dbSetLazyLoadDurations);
+    connect(ui->checkBoxScanNormalization, &QCheckBox::toggled, this, [this](bool enabled) {
+        m_settings.dbSetScanNormalization(enabled);
+        emit backgroundNormalizationScanChanged(enabled);
+    });
     connect(ui->checkBoxMonitorDirs, &QCheckBox::toggled, &m_settings, &Settings::dbSetDirectoryWatchEnabled);
     connect(ui->spinBoxSystemId, qOverload<int>(&QSpinBox::valueChanged), &m_settings, &Settings::setSystemId);
     connect(ui->spinBoxSystemId, qOverload<int>(&QSpinBox::valueChanged), &songbookApi,

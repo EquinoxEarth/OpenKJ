@@ -339,6 +339,8 @@ public:
     int currentRotationPosition();
     bool dbSkipValidation();
     bool dbLazyLoadDurations();
+    bool dbScanNormalization();
+    void dbSetScanNormalization(bool enabled);
     int systemId();
     QFont cdgRemainFont();
     QColor cdgRemainTextColor();

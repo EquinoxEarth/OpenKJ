@@ -2140,6 +2140,16 @@ void Settings::dbSetLazyLoadDurations(bool val)
     settings->setValue("dbLazyLoadDurations", val);
 }
 
+bool Settings::dbScanNormalization()
+{
+    return settings->value("dbScanNormalization", false).toBool();
+}
+
+void Settings::dbSetScanNormalization(bool enabled)
+{
+    settings->setValue("dbScanNormalization", enabled);
+}
+
 void Settings::setBmKCrossfade(bool enabled)
 {
     settings->setValue("bmKCrossFade", enabled);

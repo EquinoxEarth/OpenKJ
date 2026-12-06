@@ -1711,7 +1711,17 @@ QPushButton:default {
             <item>
              <widget class="QCheckBox" name="checkBoxLazyLoadDurations">
               <property name="text">
-               <string>Lazy load song durations after database updates</string>
+               <string>Scan song durations in the background</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="checkBoxScanNormalization">
+              <property name="toolTip">
+               <string>When karaoke volume normalization is enabled, scan uncached songs while karaoke is idle. Song gains are still cached at playback startup when this option is off.</string>
+              </property>
+              <property name="text">
+               <string>Scan song normalization data in the background</string>
               </property>
              </widget>
             </item>

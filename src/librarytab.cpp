@@ -252,7 +252,7 @@ public:
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override
     {
         if (section == RepeatColumn && orientation == Qt::Horizontal && role == Qt::ToolTipRole)
-            return LibraryTab::tr("Two or more versions share the same company prefix.");
+            return LibraryTab::tr("Two or more versions share the same brand prefix.");
         return QSortFilterProxyModel::headerData(section, orientation, role);
     }
 
@@ -397,7 +397,7 @@ QWidget *LibraryTab::makeDuplicatesPage()
     search->setAccessibleName(tr("Find duplicate songs"));
     search->setClearButtonEnabled(true);
     filterBar->addWidget(search, 1);
-    auto *repeats = new QCheckBox(tr("Same company prefix only"), page);
+    auto *repeats = new QCheckBox(tr("Same brand prefix only"), page);
     filterBar->addWidget(repeats);
     layout->addLayout(filterBar);
 
@@ -405,7 +405,7 @@ QWidget *LibraryTab::makeDuplicatesPage()
     splitter->setChildrenCollapsible(false);
     m_groups = makeTable(splitter, tr("Songs with multiple versions"));
     m_versionModel = new LibraryListModel<okj::LibraryVersion>(
-        {tr("SongID"), tr("Company prefix"), tr("Exact copies"), tr("Path")},
+        {tr("SongID"), tr("Brand prefix"), tr("Exact copies"), tr("Path")},
         [this](const auto &version, int column) -> QVariant {
             switch (column) {
             case 0: return version.songIdText;
@@ -481,10 +481,10 @@ QWidget *LibraryTab::makeDuplicatesPage()
 
 QWidget *LibraryTab::makeCompaniesPanel()
 {
-    auto *panel = new QGroupBox(tr("Company Priority"), this);
+    auto *panel = new QGroupBox(tr("Brand Priority"), this);
     panel->setObjectName("libraryCompanyPriority");
     auto *layout = new QVBoxLayout(panel);
-    m_companySort = new QCheckBox(tr("Sort SongID by company priority"), panel);
+    m_companySort = new QCheckBox(tr("Sort SongID by brand priority"), panel);
     m_companySort->setChecked(m_settings.librarySortByCompany());
     layout->addWidget(m_companySort);
     m_companySummary = new QLabel(panel);
@@ -493,7 +493,7 @@ QWidget *LibraryTab::makeCompaniesPanel()
     auto *tree = new CompanyPriorityTree(panel);
     m_companies = tree;
     tree->setObjectName("libraryCompanyTree");
-    m_companies->setAccessibleName(tr("Company priority from highest to lowest"));
+    m_companies->setAccessibleName(tr("Brand priority from highest to lowest"));
     m_companies->setHeaderHidden(true);
     m_companies->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_companies->setDragDropMode(QAbstractItemView::InternalMove);
@@ -538,7 +538,7 @@ QWidget *LibraryTab::makeCompaniesPanel()
     m_companyTop = iconButton("moveCompanyToTop", tr("Move to Top"));
     m_companyUp = iconButton("moveCompanyUp", tr("Move Up"));
     m_companyDown = iconButton("moveCompanyDown", tr("Move Down"));
-    m_companyReset = iconButton("resetCompanyPriority", tr("Reset Company Priority to Scan Defaults"));
+    m_companyReset = iconButton("resetCompanyPriority", tr("Reset Brand Priority to Scan Defaults"));
     buttons->addWidget(m_companyTop);
     buttons->addWidget(m_companyUp);
     buttons->addWidget(m_companyDown);
@@ -728,7 +728,7 @@ void LibraryTab::showCatalog(okj::LibraryCatalogResult catalog)
         .arg(displayNumber(m_totalTracks), displayNumber(catalog.excludedTracks)));
     const auto sameCompanyGroups = std::count_if(catalog.groups.cbegin(), catalog.groups.cend(),
         [](const auto &group) { return group.hasSameCompanyRepeat; });
-    m_duplicateCounts->setText(tr("%1 songs with multiple versions · %2 additional versions · %3 with repeated company prefixes")
+    m_duplicateCounts->setText(tr("%1 songs with multiple versions · %2 additional versions · %3 with repeated brand prefixes")
         .arg(displayNumber(catalog.groups.size()), displayNumber(catalog.extraEntries), displayNumber(sameCompanyGroups)));
     m_copyStatus.clear();
     m_verifiedVersions.clear();
@@ -978,7 +978,7 @@ void LibraryTab::populateDiscoveredCompanies()
 
 void LibraryTab::updateCompanyLabels()
 {
-    m_companySummary->setText(tr("Drag prefixes into folders or drag rows to reorder. %1 tracks have no company prefix.")
+    m_companySummary->setText(tr("Drag prefixes into folders or drag rows to reorder. %1 tracks have no brand prefix.")
         .arg(displayNumber(m_unknownCompanies)));
     const auto folderIcon = m_companies->style()->standardIcon(QStyle::SP_DirIcon);
     for (QTreeWidgetItemIterator it(m_companies); *it; ++it) {
@@ -1094,7 +1094,7 @@ void LibraryTab::moveCompanies(CompanyMove move)
 
 void LibraryTab::resetCompanyPriority()
 {
-    const auto answer = QMessageBox::question(this, tr("Reset Company Priority"),
+    const auto answer = QMessageBox::question(this, tr("Reset Brand Priority"),
         tr("Rebuild the alphabetical list from the library scan? This removes folders, custom names, and prefixes absent from the scan."),
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
     if (answer != QMessageBox::Yes || !m_companyScanReady)
@@ -1182,8 +1182,8 @@ void LibraryTab::editCompany()
     const auto oldName = item->data(0, CompanyName).toString();
     const bool folder = isCompanyFolder(item);
     bool accepted = false;
-    const auto name = QInputDialog::getText(this, folder ? tr("Rename Folder") : tr("Edit Company"),
-        folder ? tr("Folder name") : tr("Company name"), QLineEdit::Normal, oldName, &accepted).trimmed();
+    const auto name = QInputDialog::getText(this, folder ? tr("Rename Folder") : tr("Edit Brand"),
+        folder ? tr("Folder name") : tr("Brand name"), QLineEdit::Normal, oldName, &accepted).trimmed();
     if (accepted && !name.isEmpty() && name != oldName) {
         item->setData(0, CompanyName, name);
         saveCompanyPriority();

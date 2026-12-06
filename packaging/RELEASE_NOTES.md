@@ -16,7 +16,7 @@ The Windows packages are unsigned. Back up your OpenKJ data before upgrading. Ea
 
 ## Karaoke library and search
 
-- Manage tracks from the Library tab and set Company Priority to control how Song IDs sort. [Library management](https://github.com/EquinoxEarth/OpenKJ/commit/21764046)
+- Manage tracks from the Library tab and set Brand Priority to control how Song IDs sort. [Library management](https://github.com/EquinoxEarth/OpenKJ/commit/21764046)
 - Clear search fields in place and use more consistent search controls across karaoke views. [Search fields](https://github.com/EquinoxEarth/OpenKJ/commit/b172df3a) · [Database controls](https://github.com/EquinoxEarth/OpenKJ/commit/e37a250e)
 
 ## Analytics and rotation

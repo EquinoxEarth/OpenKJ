@@ -157,7 +157,7 @@ private slots:
         QCOMPARE(pages->count(), 2);
         QCOMPARE(pages->tabText(0), QStringLiteral("Duplicates"));
         QCOMPARE(pages->tabText(1), QStringLiteral("Problem Files"));
-        QCOMPARE(companies->title(), QStringLiteral("Company Priority"));
+        QCOMPARE(companies->title(), QStringLiteral("Brand Priority"));
         auto *companySort = companies->findChild<QCheckBox *>();
         QVERIFY(companySort && companySort->isVisible());
         const auto tabsRight = pages->mapTo(&tab, QPoint(pages->width(), 0)).x();
@@ -183,7 +183,7 @@ private slots:
         QVERIFY(groups && versions && verify);
         QCOMPARE(groups->model()->headerData(3, Qt::Horizontal).toString(), QStringLiteral("Repeat"));
         QCOMPARE(groups->model()->headerData(3, Qt::Horizontal, Qt::ToolTipRole).toString(),
-                 QStringLiteral("Two or more versions share the same company prefix."));
+                 QStringLiteral("Two or more versions share the same brand prefix."));
         QCOMPARE(groups->horizontalHeader()->sectionResizeMode(3), QHeaderView::ResizeToContents);
         QVERIFY(!groups->horizontalHeader()->stretchLastSection());
         QTRY_COMPARE(groups->model()->rowCount(), 1);

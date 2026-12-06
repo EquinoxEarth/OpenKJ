@@ -5,7 +5,7 @@ and run `openkj.exe` with the bundled DLLs and plugins in place. Both packages
 include Qt, GStreamer, FFmpeg and SoundTouch. Windows may prompt because the
 packages are unsigned.
 
-OpenKJ 4.0.0 adds karaoke library management and company priority, live rotation
+OpenKJ 4.0.0 adds karaoke library management and brand priority, live rotation
 readiness, lifetime song counts, and optional session activity tracking. Break
 Music and the collapsible Sounds panel are part of the main Media Controls.
 

@@ -35,6 +35,7 @@ private:
     Settings m_settings{this};
     QPixmap m_currentBg;
     QPixmap m_idleImage;
+    Qt::AspectRatioMode m_idleImageAspectRatio{Qt::KeepAspectRatio};
     bool m_useDefaultBg{true};
     bool m_hasActiveVideo { false };
     bool m_fillOnPaint { false };
@@ -52,7 +53,7 @@ public:
     QVideoSink* videoSink() const { return m_videoSink; }
     void updateSharedFrame(const std::shared_ptr<VideoDisplayFrame> &frame);
     void setTransparentIdleBackground(bool enabled);
-    void setIdleImage(const QPixmap &image);
+    void setIdleImage(const QPixmap &image, Qt::AspectRatioMode aspectRatio = Qt::KeepAspectRatio);
     void setTransparentFramePadding(bool enabled);
 
 signals:

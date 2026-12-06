@@ -18,6 +18,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMessageBox>
+#include <QPainter>
 #include <QSlider>
 #include <QSignalSpy>
 #include <QPointer>
@@ -375,8 +376,18 @@ static void checkSharedRendering()
             "A smaller view must use its own fitted size and skip xBRZ below 2x");
 
     Settings settings;
-    const bool previousAspectRatio = settings.enforceAspectRatio();
-    settings.setEnforceAspectRatio(true);
+    auto *storage = settings.findChild<QSettings *>();
+    require(storage, "Video settings must have owned storage");
+    const QString aspectRatioKey = "enforceAspectRatio";
+    const auto previousAspectRatio = storage->value(aspectRatioKey);
+    const auto restore = qScopeGuard([&] {
+        if (previousAspectRatio.isValid())
+            storage->setValue(aspectRatioKey, previousAspectRatio);
+        else
+            storage->remove(aspectRatioKey);
+    });
+    storage->remove(aspectRatioKey);
+    require(settings.enforceAspectRatio(), "Video must preserve its aspect ratio with no saved preference");
     VideoDisplay view;
     view.resize(bounds);
     view.updateSharedFrame(frame);
@@ -385,15 +396,43 @@ static void checkSharedRendering()
                 rendered.pixelColor(rendered.width() * 3 / 4, rendered.height() / 2) == QColor(Qt::blue),
             "Rendering must preserve centered letterboxing and image colors");
     settings.setEnforceAspectRatio(false);
+    require(!Settings().enforceAspectRatio(), "An explicit Off preference must override the default");
     const auto stretched = view.grab().toImage();
     require(stretched.pixelColor(stretched.width() * 3 / 4, 0) == QColor(Qt::blue),
             "Turning off aspect ratio preservation must fill the former letterbox on the current frame");
     settings.setEnforceAspectRatio(true);
     require(view.grab().toImage() == rendered, "Turning aspect ratio preservation back on must restore letterboxing");
-    settings.setEnforceAspectRatio(previousAspectRatio);
     view.setBackground({});
     view.clearFrame();
     require(!view.hasActiveVideo() && view.grab().toImage() != rendered, "Clearing must release the rendered frame");
+}
+
+static void checkBackgroundRendering()
+{
+    QPixmap background(120, 60);
+    background.fill(Qt::red);
+    {
+        QPainter painter(&background);
+        painter.fillRect(20, 0, 80, 60, Qt::blue);
+        painter.fillRect(55, 25, 10, 10, Qt::green);
+    }
+
+    VideoDisplay view;
+    view.resize(100, 100);
+    view.setBackground(background);
+    const auto still = view.grab().toImage();
+    require(still.pixelColor(0, 0) == QColor(Qt::blue) &&
+                still.pixelColor(still.width() - 1, still.height() - 1) == QColor(Qt::blue) &&
+                still.pixelColor(still.rect().center()) == QColor(Qt::green),
+            "Still backgrounds must fill the display and crop the edges around the center");
+
+    view.setIdleImage(background, Qt::KeepAspectRatioByExpanding);
+    require(view.grab().toImage() == still, "Background video frames must use the same crop as still images");
+    view.setIdleImage(background);
+    const auto fitted = view.grab().toImage();
+    require(fitted.pixelColor(0, 0) == QColor(Qt::black) &&
+                fitted.pixelColor(fitted.rect().center()) == QColor(Qt::green),
+            "Idle artwork in the Rotation Display lyrics pane must still fit without cropping");
 }
 
 static void checkStopAndVolume(const QString &filename, MediaBackend::MediaType type)
@@ -1440,6 +1479,7 @@ int main(int argc, char **argv)
         checkKaraokeIntroFadeSettings();
         checkVideoSettingsReuse();
         checkSharedRendering();
+        checkBackgroundRendering();
         Settings settings;
         settings.setAudioOutputDevice("Default");
         settings.setAudioOutputDeviceBm("Default");

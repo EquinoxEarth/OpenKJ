@@ -7,6 +7,19 @@
 #include <algorithm>
 #include <cstdint>
 
+namespace {
+
+void drawCenteredPixmap(QPainter &painter, const QRect &bounds, const QPixmap &pixmap,
+                        Qt::AspectRatioMode aspectRatio)
+{
+    QRect target(QPoint(), pixmap.size().scaled(bounds.size(), aspectRatio));
+    target.moveCenter(bounds.center());
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawPixmap(target, pixmap, pixmap.rect());
+}
+
+} // namespace
+
 QImage VideoDisplayFrame::scaled(const QSize &bounds, bool prescaleCdg, Qt::AspectRatioMode aspectRatio)
 {
     const QSize targetSize = m_image.size().scaled(bounds, aspectRatio);
@@ -101,9 +114,10 @@ void VideoDisplay::setTransparentFramePadding(bool enabled)
     update();
 }
 
-void VideoDisplay::setIdleImage(const QPixmap &image)
+void VideoDisplay::setIdleImage(const QPixmap &image, Qt::AspectRatioMode aspectRatio)
 {
     m_idleImage = image;
+    m_idleImageAspectRatio = aspectRatio;
     updateBackgroundAttributes();
     update();
 }
@@ -159,11 +173,7 @@ void VideoDisplay::paintEvent(QPaintEvent *event)
     }
     else if (!m_idleImage.isNull())
     {
-        const QSize fitted = m_idleImage.size().scaled(size(), Qt::KeepAspectRatio);
-        QRect target(QPoint(), fitted);
-        target.moveCenter(rect().center());
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawPixmap(target, m_idleImage, m_idleImage.rect());
+        drawCenteredPixmap(painter, rect(), m_idleImage, m_idleImageAspectRatio);
     }
     else
     {
@@ -180,7 +190,7 @@ void VideoDisplay::paintEvent(QPaintEvent *event)
         }
         else if (!m_transparentIdleBackground)
         {
-            painter.drawPixmap(rect(), m_currentBg, m_currentBg.rect());
+            drawCenteredPixmap(painter, rect(), m_currentBg, Qt::KeepAspectRatioByExpanding);
         }
     }
 }

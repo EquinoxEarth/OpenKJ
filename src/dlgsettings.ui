@@ -594,6 +594,9 @@
                      <property name="text">
                       <string>Keep original aspect ratio</string>
                      </property>
+                     <property name="checked">
+                      <bool>true</bool>
+                     </property>
                     </widget>
                    </item>
                   </layout>

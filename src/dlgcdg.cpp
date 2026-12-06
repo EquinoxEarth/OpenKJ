@@ -256,7 +256,7 @@ void DlgCdg::updateBackgroundVideo(const QString &path)
         });
         connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
             if (isVisible() && !m_backgroundPlayer->source().isEmpty() && frame.isValid())
-                ui->videoDisplayKar->setIdleImage(QPixmap::fromImage(frame.toImage()));
+                ui->videoDisplayKar->setIdleImage(QPixmap::fromImage(frame.toImage()), Qt::KeepAspectRatioByExpanding);
         });
     }
     if (m_backgroundPlayer->source() != source) {
@@ -288,10 +288,13 @@ void DlgCdg::slideShowMoveNext()
         m_curSlideshowPos = 0;
     if (images.at(m_curSlideshowPos).fileName().endsWith("svg", Qt::CaseInsensitive))
     {
-        QPixmap bgImage(QSize(1920,1080));
-        QPainter painter(&bgImage);
         QSvgRenderer renderer(images.at(m_curSlideshowPos).absoluteFilePath());
-        renderer.render(&painter);
+        QPixmap bgImage(renderer.defaultSize().scaled(QSize(1920, 1080), Qt::KeepAspectRatio));
+        if (!bgImage.isNull()) {
+            bgImage.fill(Qt::transparent);
+            QPainter painter(&bgImage);
+            renderer.render(&painter);
+        }
         ui->videoDisplayKar->setBackground(bgImage);
     }
     else

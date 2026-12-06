@@ -278,6 +278,48 @@ static void checkBreakMusicCrossfadeSettings()
             "Fractional crossfade durations must survive reopening settings");
 }
 
+static void checkKaraokeIntroFadeSettings()
+{
+    Settings settings;
+    auto *storage = settings.findChild<QSettings *>();
+    require(storage, "Karaoke settings must have owned storage");
+    const QString key = "karaokeIntroTimedFade";
+    const auto original = storage->value(key);
+    const QString crossfadeKey = "bmKCrossFade";
+    const auto crossfade = storage->value(crossfadeKey);
+    const QString silenceKey = "karaokeIntroSilenceSeconds";
+    const auto silence = storage->value(silenceKey);
+    const auto restore = qScopeGuard([&] {
+        if (original.isValid())
+            storage->setValue(key, original);
+        else
+            storage->remove(key);
+        if (crossfade.isValid())
+            storage->setValue(crossfadeKey, crossfade);
+        else
+            storage->remove(crossfadeKey);
+        if (silence.isValid())
+            storage->setValue(silenceKey, silence);
+        else
+            storage->remove(silenceKey);
+        settings.sync();
+    });
+    storage->remove(key);
+    storage->remove(silenceKey);
+    require(!settings.karaokeIntroTimedFade(), "Timing to karaoke audio must start disabled");
+    require(settings.karaokeIntroSilenceSeconds() == 3, "The intro must default to three seconds of silence");
+    settings.setKaraokeIntroSilenceSeconds(0);
+    require(settings.karaokeIntroSilenceSeconds() == 0, "Zero must remain valid for a timed fade");
+    settings.setKaraokeIntroSilenceSeconds(1);
+    settings.setKaraokeIntroTimedFade(true);
+    settings.setBmKCrossfade(false);
+    settings.sync();
+    Settings reopened;
+    require(reopened.karaokeIntroTimedFade() && !reopened.bmKCrossFade(),
+            "The intro fade preference must survive reopening with the main crossfade disabled");
+    require(reopened.karaokeIntroSilenceSeconds() == 1, "The silence setting must survive reopening");
+}
+
 static void checkVideoSettingsReuse()
 {
     VideoDisplay view;
@@ -499,6 +541,82 @@ static void checkBreakMusicKaraokeHandoff(const QString &audio)
     breaks.setSuppressedForKaraoke(false, true);
     waitFor([&] { return breaks.isPlaybackStopped(); }, 5000,
             "Karaoke handoffs must not cancel a Break Music stop already in progress");
+}
+
+static void checkKaraokeIntroFadePlayback(const QString &audio, qint64 onset)
+{
+    MediaBackend karaoke(nullptr, "Karaoke intro test", MediaBackend::Karaoke);
+    MediaBackend breaks(nullptr, "Karaoke intro Break Music test", MediaBackend::BackgroundMusic);
+    for (auto *backend : {&karaoke, &breaks}) {
+        backend->setAudioOutputDevice("Test USB");
+        backend->setUseFader(false);
+        backend->setAudioNormalizationEnabled(false);
+    }
+    const auto playing = [&] { return karaoke.state() == MediaBackend::PlayingState; };
+    const auto paused = [&] { return karaoke.state() == MediaBackend::PausedState; };
+    QSignalSpy fades(&karaoke, &MediaBackend::karaokeIntroFadeDue);
+    qint64 fadePosition = -1;
+    QObject::connect(&karaoke, &MediaBackend::karaokeIntroFadeDue, &breaks, [&] {
+        fadePosition = karaoke.position();
+        breaks.setSuppressedForKaraoke(true, true);
+    });
+    const auto *fader = breaks.findChild<AudioFader *>();
+    require(fader, "Break Music must provide a fader");
+    breaks.setMedia(audio);
+    breaks.play();
+    breaks.setUseFader(true);
+    karaoke.setMedia(audio);
+    karaoke.scheduleKaraokeIntroFade(onset, 3000, true);
+    karaoke.play();
+    waitFor(playing, 2000, "Karaoke must start at the beginning of a timed intro");
+    require(karaoke.position() < 750 && fades.isEmpty() && fader->volume() == 1.0,
+            "A long intro must start normally with Break Music at full gain");
+
+    karaoke.pause();
+    waitFor(paused, 2000, "Karaoke must pause during its lead-in");
+    karaoke.setPosition(onset - 5200);
+    QTest::qWait(300);
+    require(fades.isEmpty() && fader->volume() == 1.0,
+            "A paused lead-in must keep Break Music audible");
+    karaoke.play();
+    waitFor([&] { return fades.size() == 1; }, 2000, "The intro fade must fire after resuming");
+    require(fadePosition >= onset - 5000 && fadePosition < onset - 4650,
+            "The intro fade must be scheduled five seconds before audible karaoke");
+    waitFor([&] { return fader->volume() == 0.0; }, 2600, "Break Music must fade to silence");
+    require(karaoke.position() >= onset - 3400 && karaoke.position() <= onset - 2400 && fades.size() == 1,
+            "The two-second fade must leave approximately three seconds before the karaoke audio");
+
+    karaoke.stop(true);
+    karaoke.setMedia(audio);
+    karaoke.scheduleKaraokeIntroFade(onset, 1000, true);
+    karaoke.play();
+    waitFor(playing, 2000, "The next timed intro must start");
+    karaoke.setTempo(125);
+    karaoke.setPosition(onset - 4600);
+    waitFor([&] { return fades.size() == 2; }, 2000, "The fade must trigger at the adjusted point after seeking");
+    require(fadePosition >= onset - 3780 && fadePosition < onset - 3300,
+            "A shorter silence setting must still allow for the fade and account for faster tempo");
+
+    karaoke.stop(true);
+    karaoke.setTempo(100);
+    karaoke.setMedia(audio);
+    karaoke.scheduleKaraokeIntroFade(onset, 0, true);
+    karaoke.play();
+    waitFor(playing, 2000, "A timed intro must be playing before it can be cancelled");
+    karaoke.stop(true);
+    karaoke.setMedia(audio);
+    karaoke.play();
+    waitFor(playing, 2000, "The replacement without a timed intro must start");
+    karaoke.setPosition(onset);
+    waitFor([&] { return karaoke.position() >= onset; }, 2000, "The replacement must reach the old onset");
+    require(fades.size() == 2, "Stop and song replacement must clear the old fade");
+
+    karaoke.stop(true);
+    karaoke.setMedia(audio);
+    karaoke.scheduleKaraokeIntroFade(0, 3000, true);
+    karaoke.play();
+    waitFor([&] { return fades.size() == 3; }, 2000, "An unknown onset must trigger at playback start");
+    require(fadePosition < 750, "An unknown onset must fall back without delaying the fade");
 }
 
 static void checkKaraokeSilenceHandoff(const QString &audio, const QString &cdg, const QString &lateCdg,
@@ -1309,6 +1427,7 @@ int main(int argc, char **argv)
     try {
         checkSettingsOwnershipAndPersistence();
         checkBreakMusicCrossfadeSettings();
+        checkKaraokeIntroFadeSettings();
         checkVideoSettingsReuse();
         checkSharedRendering();
         Settings settings;
@@ -1370,7 +1489,8 @@ int main(int argc, char **argv)
         require(library.open(), "Cannot create temporary library database");
         const auto makeTestWave = [](const QString &path, int amplitude, quint32 samples = 240000,
                                      int rightAmplitude = 0,
-                                     quint32 silenceStartsAtSample = std::numeric_limits<quint32>::max()) {
+                                     quint32 silenceStartsAtSample = std::numeric_limits<quint32>::max(),
+                                     quint32 toneStartsAtSample = 0, int introAmplitude = 0) {
             QFile file(path);
             require(file.open(QIODevice::WriteOnly), "Cannot create test audio");
             QDataStream wave(&file);
@@ -1391,7 +1511,8 @@ int main(int argc, char **argv)
                     wave << qint16(leftTone ? amplitude * tone : 0)
                          << qint16(leftTone ? 0 : rightAmplitude * tone);
                 } else {
-                    wave << qint16(sample < silenceStartsAtSample ? amplitude * tone : 0);
+                    const int level = sample < toneStartsAtSample ? introAmplitude : amplitude;
+                    wave << qint16(sample < silenceStartsAtSample ? level * tone : 0);
                 }
             }
         };
@@ -1404,6 +1525,20 @@ int main(int argc, char **argv)
         makeTestWave(quiet, 500);
         makeTestWave(shortCrossfade, 12000, 32000);
         const std::atomic_bool cancelled{false};
+        const auto intro = temporary.filePath("karaoke-quiet-intro.wav");
+        const auto shortIntro = temporary.filePath("karaoke-short-intro.wav");
+        const auto silent = temporary.filePath("karaoke-silent.wav");
+        makeTestWave(intro, 12000, 128000, 0, 128000, 96000, 20);
+        makeTestWave(shortIntro, 12000, 24000, 0, 24000, 16000);
+        makeTestWave(silent, 12000, 256000, 0, 256000, 248000);
+        const auto onset = findKaraokeAudioOnset(intro, cancelled);
+        require(onset && std::abs(*onset - 12000) <= 50, "A quiet intro must not obscure the first audible music");
+        require(findKaraokeAudioOnset(filename, cancelled) == 0, "Immediate audio must be detected at zero");
+        require(findKaraokeAudioOnset(shortIntro, cancelled) == 2000, "A short silent intro must be detected");
+        require(!findKaraokeAudioOnset(silent, cancelled), "Onsets beyond the intro scan limit must be unknown");
+        require(!findKaraokeAudioOnset(temporary.filePath("missing.wav"), cancelled),
+                "A file that cannot be decoded must have no onset");
+        require(!findKaraokeAudioOnset(intro, std::atomic_bool{true}), "Onset analysis must honor cancellation");
         const auto loudGain = okj::analyzeTrackGain(loud, cancelled);
         const auto quietGain = okj::analyzeTrackGain(quiet, cancelled);
         require(loudGain && *loudGain > 0.0 && *loudGain < 0.7,
@@ -1458,6 +1593,7 @@ int main(int argc, char **argv)
         checkStopAndVolume(filename, MediaBackend::Karaoke);
         checkStopAndVolume(filename, MediaBackend::BackgroundMusic);
         checkBreakMusicKaraokeHandoff(filename);
+        checkKaraokeIntroFadePlayback(intro, *onset);
         checkBreakMusicCrossfadePlayback(filename, quiet);
         checkBreakMusicCrossfadeTrigger(filename, shortCrossfade);
 #ifdef Q_OS_MACOS

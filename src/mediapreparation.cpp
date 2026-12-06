@@ -1,9 +1,87 @@
 #include "mediapreparation.h"
+#include "localmediauri.h"
 #include "mzarchive.h"
 #include "okjutil.h"
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
+#include <algorithm>
+#include <gst/gst.h>
+
+std::optional<qint64> findKaraokeAudioOnset(const QString &audioFile, const std::atomic_bool &cancelled)
+{
+    if (audioFile.isEmpty() || cancelled.load())
+        return std::nullopt;
+
+    GError *error = nullptr;
+    auto *sink = gst_parse_bin_from_description(
+        "audioconvert ! level interval=50000000 ! fakesink sync=false", TRUE, &error);
+    if (error || !sink) {
+        g_clear_error(&error);
+        if (sink)
+            gst_object_unref(sink);
+        return std::nullopt;
+    }
+    auto *pipeline = gst_element_factory_make("playbin", nullptr);
+    if (!pipeline) {
+        gst_object_unref(sink);
+        return std::nullopt;
+    }
+
+    gst_object_ref_sink(sink);
+    constexpr guint playAudio = 1u << 1; // GST_PLAY_FLAG_AUDIO
+    const auto uri = localMediaUri(audioFile);
+    g_object_set(pipeline, "uri", uri.constData(), "flags", playAudio, "audio-sink", sink, nullptr);
+    gst_object_unref(sink);
+    auto *bus = gst_element_get_bus(pipeline);
+    const auto cleanup = qScopeGuard([&] {
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(bus);
+        gst_object_unref(pipeline);
+    });
+
+    const QDeadlineTimer deadline(1500);
+    if (gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
+        return std::nullopt;
+
+    constexpr auto scanLimit = 30 * GST_SECOND;
+    constexpr double audiblePeakDb = -55.0;
+    auto previousStart = GST_CLOCK_TIME_NONE;
+    auto previousEnd = GST_CLOCK_TIME_NONE;
+    while (!cancelled.load() && !deadline.hasExpired()) {
+        auto *message = gst_bus_timed_pop_filtered(bus, 20 * GST_MSECOND,
+            static_cast<GstMessageType>(GST_MESSAGE_ELEMENT | GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+        if (!message)
+            continue;
+        const auto release = qScopeGuard([&] { gst_message_unref(message); });
+        if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_ELEMENT)
+            break;
+
+        const auto *level = gst_message_get_structure(message);
+        guint64 start, duration;
+        if (!level || !gst_structure_has_name(level, "level") ||
+            !gst_structure_get_uint64(level, "stream-time", &start) || !GST_CLOCK_TIME_IS_VALID(start) ||
+            !gst_structure_get_uint64(level, "duration", &duration) || !GST_CLOCK_TIME_IS_VALID(duration))
+            continue;
+        if (start >= scanLimit || duration > scanLimit - start)
+            break;
+
+        const auto *peaks = gst_structure_get_value(level, "peak");
+        const auto *channels = peaks ? static_cast<const GValueArray *>(g_value_get_boxed(peaks)) : nullptr;
+        const bool audible = channels && channels->n_values > 0 && duration > 0 &&
+            std::any_of(channels->values, channels->values + channels->n_values, [](const GValue &peak) {
+                return g_value_get_double(&peak) > audiblePeakDb;
+            });
+        if (audible && GST_CLOCK_TIME_IS_VALID(previousEnd) &&
+            std::max(start, previousEnd) - std::min(start, previousEnd) <= GST_MSECOND)
+            return previousStart / GST_MSECOND;
+        previousStart = audible ? start : GST_CLOCK_TIME_NONE;
+        previousEnd = audible ? start + duration : GST_CLOCK_TIME_NONE;
+    }
+    return std::nullopt;
+}
 
 PreparedKaraokeMedia prepareKaraokeZip(const QString &filename,
                                   const std::shared_ptr<std::atomic_bool> &cancelled)

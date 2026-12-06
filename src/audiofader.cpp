@@ -46,7 +46,7 @@ AudioFader::AudioFader(QObject *parent) : QObject(parent) {
     if (!m_logger) {
         m_logger = spdlog::default_logger();
     }
-    m_timer.setInterval(100);
+    m_timer.setInterval(stepIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, &AudioFader::timerTimeout);
 }
 
@@ -96,7 +96,7 @@ void AudioFader::fadeIn(bool block) {
 }
 
 void AudioFader::timerTimeout() {
-    double increment = 0.05;
+    constexpr double increment = 1.0 / fadeSteps;
     if (isFading()) {
         if (volume() == m_targetVol) {
             m_logger->debug("[{}] Target volume reached", m_objName.toStdString());

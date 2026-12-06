@@ -317,6 +317,8 @@ public:
     int getEqBLevel(int band);
     int requestServerInterval();
     bool bmKCrossFade();
+    bool karaokeIntroTimedFade();
+    int karaokeIntroSilenceSeconds();
     bool requestRemoveOnRotAdd();
     bool requestDialogAutoShow();
     bool checkUpdates();
@@ -404,6 +406,8 @@ public slots:
     void dbSetLazyLoadDurations(bool val);
     void dbSetSkipValidation(bool val);
     void setBmKCrossfade(bool enabled);
+    void setKaraokeIntroTimedFade(bool enabled);
+    void setKaraokeIntroSilenceSeconds(int seconds);
     void setShowCdgWindow(bool show);
     void setCdgWindowFullscreen(bool fullScreen);
     void setCdgOffsetTop(int pixels);

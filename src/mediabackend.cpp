@@ -1124,6 +1124,13 @@ if (m_cdgPipeline &&
 
     if (m_state == PlayingState) {
         const auto pos = position();
+        if (m_karaokeIntroFade && m_seekPhase == SeekPhase::Idle && !m_cdgStartPending) {
+            const double rate = m_rateControlledVideo ? m_appliedVideoRate : m_tempoPercent / 100.0;
+            if (m_karaokeIntroFade->onsetMs - pos <= m_karaokeIntroFade->leadMs * rate) {
+                m_karaokeIntroFade.reset();
+                emit karaokeIntroFadeDue();
+            }
+        }
         emit positionChanged(pos);
 
         if (m_type == BackgroundMusic && m_breakMusicCrossfadeMs > 0 &&
@@ -1904,6 +1911,7 @@ void MediaBackend::pollOutgoingTrack()
 }
 
 void MediaBackend::stop(const bool &skipFade) {
+    m_karaokeIntroFade.reset();
     if (m_fade && !skipFade && m_state == PlayingState) {
         m_stopAfterFade = true;
         m_fader->fadeOut(false);
@@ -1932,6 +1940,7 @@ void MediaBackend::rawStop() {
     m_cdgRunningTime = 0;
     m_cdgGraphicsFinished = false;
     m_silenceDetectedEmitted = false;
+    m_karaokeIntroFade.reset();
     resetSilenceDetection();
     // Invalidate queued frames before waiting for the streaming threads to stop.
     invalidateVideoFrames(true);
@@ -2010,6 +2019,12 @@ void MediaBackend::setSuppressedForKaraoke(bool suppressed, bool crossfade)
         else
             fadeInImmediate();
     }
+}
+
+void MediaBackend::scheduleKaraokeIntroFade(qint64 onsetMs, qint64 silenceMs, bool fadeBreakMusic)
+{
+    const qint64 fadeMs = fadeBreakMusic ? AudioFader::fullFadeDurationMs : 0;
+    m_karaokeIntroFade = KaraokeIntroFade{onsetMs, fadeMs + silenceMs};
 }
 
 void MediaBackend::fadeOut(const bool &waitForFade) {

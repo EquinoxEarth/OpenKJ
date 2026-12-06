@@ -796,6 +796,9 @@ void MainWindow::setupConnections() {
     connect(dbDialog.get(), &DlgDatabase::databaseCleared, this, &MainWindow::databaseCleared);
     connect(&m_mediaBackendKar, &MediaBackend::volumeChanged, ui->sliderVolume, &QSlider::setValue);
     connect(&m_mediaBackendKar, &MediaBackend::positionChanged, this, &MainWindow::karaokeMediaBackend_positionChanged);
+    connect(&m_mediaBackendKar, &MediaBackend::karaokeIntroFadeDue, this, [this] {
+        m_mediaBackendBm.setSuppressedForKaraoke(true, true);
+    });
     connect(&m_mediaBackendKar, &MediaBackend::durationChanged, this, &MainWindow::karaokeMediaBackend_durationChanged);
     connect(&m_mediaBackendKar, &MediaBackend::stateChanged, this, &MainWindow::karaokeMediaBackend_stateChanged);
     connect(&m_mediaBackendKar, &MediaBackend::stopCompleted, this, [this] {
@@ -1516,7 +1519,11 @@ void MainWindow::requestKaraokePlayback(KaraokePlaybackRequest request, Interrup
     cancelMediaPreparation();
     const bool wasStarting = discardKaraokeStart();
     setNormalizationKaraokeBusy(true);
-    m_mediaBackendBm.setSuppressedForKaraoke(true, m_settings.bmKCrossFade());
+    const bool crossfade = m_settings.bmKCrossFade();
+    if (crossfade && m_settings.karaokeIntroTimedFade())
+        request.breakMusicSilenceMs = m_settings.karaokeIntroSilenceSeconds() * 1000;
+    else
+        m_mediaBackendBm.setSuppressedForKaraoke(true, crossfade);
     audioRecorder.cancelPendingRecording();
     m_timerKaraokeAA.stop();
     updateAutoplayStatus();
@@ -1627,6 +1634,8 @@ void MainWindow::recordKaraokeStart(const KaraokePlaybackRequest &request)
 void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
 {
     m_kAASkip = false;
+    if (request.breakMusicSilenceMs)
+        m_mediaBackendBm.setSuppressedForKaraoke(false, true);
     const auto filename = request.song.path;
     m_karaokeMediaPath = filename;
     const auto cancelled = std::make_shared<std::atomic_bool>(false);
@@ -1665,6 +1674,9 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
             restoreBreakMusicVolume();
             return;
         }
+        if (selection.breakMusicSilenceMs)
+            m_mediaBackendKar.scheduleKaraokeIntroFade(prepared.audioOnsetMs.value_or(0), *selection.breakMusicSilenceMs,
+                                                      m_settings.audioUseFaderBm());
         m_startingKaraokePlayback = std::move(selection);
         m_mediaBackendKar.play();
         if (!m_startingKaraokePlayback && !m_karaokePlaybackActive)
@@ -1672,12 +1684,20 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
         m_mediaBackendKar.fadeInImmediate();
         m_mediaBackendKar.setTempo(ui->spinBoxTempo->value());
     });
-    watcher->setFuture(QtConcurrent::run([filename, cancelled] {
+    watcher->setFuture(QtConcurrent::run([filename, cancelled, probeIntro = request.breakMusicSilenceMs.has_value()] {
+        QElapsedTimer timer;
+        timer.start();
+        PreparedKaraokeMedia prepared;
         if (filename.endsWith(".zip", Qt::CaseInsensitive))
-            return prepareKaraokeZip(filename, cancelled);
-        if (filename.endsWith(".cdg", Qt::CaseInsensitive))
-            return prepareKaraokePair(filename, cancelled);
-        return prepareKaraokeVideo(filename, cancelled);
+            prepared = prepareKaraokeZip(filename, cancelled);
+        else if (filename.endsWith(".cdg", Qt::CaseInsensitive))
+            prepared = prepareKaraokePair(filename, cancelled);
+        else
+            prepared = prepareKaraokeVideo(filename, cancelled);
+        if (probeIntro && prepared.error.isEmpty())
+            prepared.audioOnsetMs = findKaraokeAudioOnset(prepared.audioFile, *cancelled);
+        prepared.elapsedMs = timer.elapsed();
+        return prepared;
     }));
 }
 

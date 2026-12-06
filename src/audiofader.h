@@ -8,7 +8,11 @@
 class AudioFader : public QObject
 {
     Q_OBJECT
+    static constexpr int stepIntervalMs = 100;
+    static constexpr int fadeSteps = 20;
+
 public:
+    static constexpr int fullFadeDurationMs = stepIntervalMs * fadeSteps;
     explicit AudioFader(QObject *parent = nullptr);
     enum FaderState{FadedIn=0,FadingIn,FadedOut,FadingOut};
     [[nodiscard]] static std::string stateToStr(FaderState state);

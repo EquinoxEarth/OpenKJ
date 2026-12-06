@@ -1997,6 +1997,18 @@ bool Settings::bmKCrossFade()
     return settings->value("bmKCrossFade", true).toBool();
 }
 
+bool Settings::karaokeIntroTimedFade()
+{
+    return settings->value("karaokeIntroTimedFade", false).toBool();
+}
+
+int Settings::karaokeIntroSilenceSeconds()
+{
+    bool ok = false;
+    const int seconds = settings->value("karaokeIntroSilenceSeconds", 3).toInt(&ok);
+    return ok ? qBound(0, seconds, 30) : 3;
+}
+
 bool Settings::requestRemoveOnRotAdd()
 {
     return settings->value("requestRemoveOnRotAdd", false).toBool();
@@ -2131,6 +2143,16 @@ void Settings::dbSetLazyLoadDurations(bool val)
 void Settings::setBmKCrossfade(bool enabled)
 {
     settings->setValue("bmKCrossFade", enabled);
+}
+
+void Settings::setKaraokeIntroTimedFade(bool enabled)
+{
+    settings->setValue("karaokeIntroTimedFade", enabled);
+}
+
+void Settings::setKaraokeIntroSilenceSeconds(int seconds)
+{
+    settings->setValue("karaokeIntroSilenceSeconds", qBound(0, seconds, 30));
 }
 
 SfxEntry::SfxEntry()

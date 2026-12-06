@@ -272,6 +272,16 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     ui->checkBoxEnforceAspectRatio->setChecked(m_settings.enforceAspectRatio());
     ui->checkBoxTreatAllSingersAsRegs->setChecked(m_settings.treatAllSingersAsRegs());
     ui->cbxCrossFade->setChecked(m_settings.bmKCrossFade());
+    ui->checkBoxKaraokeIntroTimedFade->setChecked(m_settings.karaokeIntroTimedFade());
+    ui->spinBoxKaraokeIntroSilence->setValue(m_settings.karaokeIntroSilenceSeconds());
+    const auto updateKaraokeIntroControls = [this] {
+        const bool canTimeFade = ui->cbxCrossFade->isChecked();
+        const bool canSetSilence = canTimeFade && ui->checkBoxKaraokeIntroTimedFade->isChecked();
+        ui->checkBoxKaraokeIntroTimedFade->setEnabled(canTimeFade);
+        ui->labelKaraokeIntroSilence->setEnabled(canSetSilence);
+        ui->spinBoxKaraokeIntroSilence->setEnabled(canSetSilence);
+    };
+    updateKaraokeIntroControls();
     setupRotationDisplayPage();
     adjustSize();
     tickerFontChanged();
@@ -308,6 +318,11 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     connect(&m_settings, &Settings::showSongStopPauseWarningChanged, ui->cbxStopPauseWarning, &QCheckBox::setChecked);
     connect(ui->cbxIgnoreApos, &QCheckBox::toggled, &m_settings, &Settings::setIgnoreAposInSearch);
     connect(ui->cbxCrossFade, &QCheckBox::toggled, &m_settings, &Settings::setBmKCrossfade);
+    connect(ui->cbxCrossFade, &QCheckBox::toggled, this, updateKaraokeIntroControls);
+    connect(ui->checkBoxKaraokeIntroTimedFade, &QCheckBox::toggled, &m_settings, &Settings::setKaraokeIntroTimedFade);
+    connect(ui->checkBoxKaraokeIntroTimedFade, &QCheckBox::toggled, this, updateKaraokeIntroControls);
+    connect(ui->spinBoxKaraokeIntroSilence, &QSpinBox::valueChanged, &m_settings,
+            &Settings::setKaraokeIntroSilenceSeconds);
     connect(ui->cbxCheckUpdates, &QCheckBox::toggled, &m_settings, &Settings::setCheckUpdates);
     connect(ui->comboBoxUpdateBranch, qOverload<int>(&QComboBox::currentIndexChanged), &m_settings,
             &Settings::setUpdatesBranch);

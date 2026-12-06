@@ -204,6 +204,11 @@ private:
     bool m_muted{false};
     int m_pitchShift{0};
     int m_tempoPercent{100};
+    struct KaraokeIntroFade {
+        qint64 onsetMs;
+        qint64 leadMs;
+    };
+    std::optional<KaraokeIntroFade> m_karaokeIntroFade;
     int m_mplxMode{Multiplex_Normal};
     bool m_eqBypass{true};
     std::array<int,10> m_eqLevels{0,0,0,0,0,0,0,0,0,0};
@@ -295,6 +300,7 @@ public slots:
     void setVideoOffset(int offsetMs) {}
     void play(bool startSilent = false);
     void setSuppressedForKaraoke(bool suppressed, bool crossfade);
+    void scheduleKaraokeIntroFade(qint64 onsetMs, qint64 silenceMs, bool fadeBreakMusic);
     void setBreakMusicCrossfadeSeconds(double seconds);
     bool crossfadeTo(const QString &filename, qint64 durationMs);
     void pause();
@@ -335,6 +341,7 @@ signals:
     void hasActiveVideoChanged(const bool hasVideo);
     void volumeChanged(const int vol);
     void silenceDetected();
+    void karaokeIntroFadeDue();
     void crossfadeRequested(qint64 durationMs);
     void pitchChanged(const int key);
     void audioError(const QString &msg);

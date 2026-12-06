@@ -193,6 +193,7 @@ private:
         okj::QueueSong song;
         bool trackSong{true};
         bool selectSinger{false};
+        std::optional<qint64> breakMusicSilenceMs{};
     };
     enum class InterruptionWarning { Never, Playing, PlayingOrPaused };
     QPointer<QMessageBox> m_karaokeInterruptionPrompt;

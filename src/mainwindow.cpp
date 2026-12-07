@@ -50,6 +50,10 @@
 #include <gst/gst.h>
 #include "okjtypes.h"
 
+#ifdef OPENKJ_HAVE_TRACK_KEY
+#include "dlgtrackkey.h"
+#endif
+
 #ifdef _MSC_VER
 #define NOMINMAX
 #include <Windows.h>
@@ -1739,6 +1743,9 @@ void MainWindow::cancelKaraokePlayback()
 
 MainWindow::~MainWindow() {
     m_shuttingDown = true;
+#ifdef OPENKJ_HAVE_TRACK_KEY
+    m_trackKeyDialog.reset();
+#endif
     m_analyticsCheckpoint.stop();
     delete std::exchange(m_libraryTab, nullptr);
     stopLibraryNormalization();
@@ -2533,11 +2540,26 @@ void MainWindow::tableViewDBContextMenuRequested(const QPoint &pos) {
     contextMenu.addAction("Preview", [&]() {
         previewKaraokeSong(song->path);
     });
+#ifdef OPENKJ_HAVE_TRACK_KEY
+    addEstimateKeyAction(contextMenu, song->path, song->artist, song->title);
+#endif
     contextMenu.addSeparator();
     contextMenu.addAction("Edit", [&] () { editSong(song); });
     contextMenu.addAction("Mark bad", [&] () { markSongBad(song); });
     contextMenu.exec(QCursor::pos());
 }
+
+#ifdef OPENKJ_HAVE_TRACK_KEY
+void MainWindow::addEstimateKeyAction(QMenu &menu, const QString &path, const QString &artist, const QString &title)
+{
+    auto *action = menu.addAction(tr("Estimate Key"), this, [this, path, artist, title] {
+        if (!m_trackKeyDialog)
+            m_trackKeyDialog = std::make_unique<DlgTrackKey>(m_database.databaseName(), this);
+        m_trackKeyDialog->estimate(path, artist, title);
+    });
+    action->setEnabled(!path.isEmpty());
+}
+#endif
 
 void MainWindow::tableViewRotationContextMenuRequested(const QPoint &pos) {
     QModelIndex index = ui->tableViewRotation->indexAt(pos);
@@ -2676,6 +2698,9 @@ void MainWindow::tableViewQueueContextMenuRequested(const QPoint &pos) {
                 previewKaraokeSong(path);
             });
             contextMenu.addSeparator();
+#ifdef OPENKJ_HAVE_TRACK_KEY
+            addEstimateKeyAction(contextMenu, song.path, song.artist, song.title);
+#endif
             contextMenu.addAction("Set Key Change", this, &MainWindow::setKeyChange);
             contextMenu.addAction("Toggle played", this, &MainWindow::toggleQueuePlayed);
             addQueueSongTransferMenu(contextMenu, song);
@@ -3647,6 +3672,10 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     m_settings.setShowCdgWindow(cdgWindow->isVisible());
     for (auto *dialog : m_dlgRegularSingers.findChildren<DlgRegularHistory *>())
         dialog->close();
+#ifdef OPENKJ_HAVE_TRACK_KEY
+    if (m_trackKeyDialog)
+        m_trackKeyDialog->close();
+#endif
     cdgWindow->setVisible(false);
     dlgSongShop->setVisible(false);
     requestsDialog->setVisible(false);

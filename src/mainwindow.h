@@ -61,6 +61,10 @@ class QMessageBox;
 class LibraryTab;
 class AnalyticsTab;
 class SoundsGrid;
+#ifdef OPENKJ_HAVE_TRACK_KEY
+class DlgTrackKey;
+class QMenu;
+#endif
 template<typename T> class QFutureWatcher;
 
 namespace Ui {
@@ -119,6 +123,10 @@ private:
     std::unique_ptr<RotationDisplay> m_rotationDisplay;
     std::unique_ptr<DlgDatabase> dbDialog;
     std::unique_ptr<DlgKeyChange> dlgKeyChange;
+#ifdef OPENKJ_HAVE_TRACK_KEY
+    std::unique_ptr<DlgTrackKey> m_trackKeyDialog;
+    void addEstimateKeyAction(QMenu &menu, const QString &path, const QString &artist, const QString &title);
+#endif
     std::unique_ptr<DlgRequests> requestsDialog;
     std::unique_ptr<DlgSongShop> dlgSongShop;
     std::unique_ptr<BmDbDialog> bmDbDialog;

@@ -95,6 +95,13 @@ include_directories(${GSTREAMER_INCLUDE_DIRS})
 link_directories(${GSTREAMER_LIBRARY_DIRS})
 set(GSTREAMER_LIBRARIES ${GSTREAMER_LIBRARIES})
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    pkg_check_modules(KEYFINDER REQUIRED IMPORTED_TARGET libkeyfinder>=2.2.8)
+    set(TRACK_KEY_SOURCES
+        src/trackkeyanalysis.cpp src/trackkeyanalysis.h
+        src/trackkeyestimator.cpp src/trackkeyestimator.h)
+endif()
+
 add_library(openkj-analytics-data STATIC src/analytics.cpp)
 target_link_libraries(openkj-analytics-data PUBLIC Qt6::Sql PRIVATE Qt6::Widgets spdlog::spdlog)
 
@@ -431,6 +438,14 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
     add_test(NAME runtime-smoke COMMAND openkj-runtime-smoke)
     set_tests_properties(runtime-smoke PROPERTIES TIMEOUT 45 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    if(TARGET PkgConfig::KEYFINDER)
+        add_executable(openkj-track-key-test packaging/track_key_test.cpp src/mzarchive.cpp ${TRACK_KEY_SOURCES})
+        target_link_libraries(openkj-track-key-test PRIVATE Qt6::Core Qt6::Sql Qt6::Test
+            zip spdlog::spdlog ${GSTREAMER_LIBRARIES} PkgConfig::KEYFINDER)
+        add_test(NAME track-key COMMAND openkj-track-key-test)
+        set_tests_properties(track-key PROPERTIES TIMEOUT 45)
+    endif()
+
     add_executable(openkj-queue-append-test
         tests/queue_append.cpp
         src/databaseworker.cpp
@@ -568,6 +583,8 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
             MACOSX_BUNDLE
             ${openkj_ICON}
             ${SOURCE_FILES}
+            ${TRACK_KEY_SOURCES}
+            src/dlgtrackkey.cpp src/dlgtrackkey.h
             )
     set_target_properties(openkj PROPERTIES
             BUNDLE True
@@ -582,7 +599,8 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
             BUILD_WITH_INSTALL_RPATH TRUE
             INSTALL_RPATH "@executable_path/../Frameworks"
             )
-    target_link_libraries(openkj PRIVATE openkj-analytics-data ${LIBRARIES})
+    target_compile_definitions(openkj PRIVATE OPENKJ_HAVE_TRACK_KEY)
+    target_link_libraries(openkj PRIVATE openkj-analytics-data ${LIBRARIES} PkgConfig::KEYFINDER)
     target_include_directories(openkj PRIVATE
             src
             ${taglib_SOURCE_DIR}/taglib/toolkit

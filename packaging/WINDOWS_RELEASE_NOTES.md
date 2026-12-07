@@ -1,13 +1,8 @@
-# OpenKJ 4.1.0 Windows
+# OpenKJ 4.1.1 Windows
 
-The MSI installs OpenKJ on Windows x64. For portable use, extract the entire ZIP
-and run `openkj.exe` with the bundled DLLs and plugins in place. Both packages
-include Qt, GStreamer, FFmpeg and SoundTouch. Windows may prompt because the
-packages are unsigned.
+This update lets the in-app update checker recognize both the existing package
+filenames and the format future releases will use.
 
-OpenKJ 4.1.0 adds an idle logo for the Singer Display, times Break Music
-fade-outs to the start of karaoke audio, and adds shortcuts for Break Music
-and rotation. Library-wide background normalization scans are opt-in.
-
-Back up your settings and song library before upgrading. See the
-[full OpenKJ 4.1.0 changelog](https://github.com/EquinoxEarth/OpenKJ/releases/tag/v4.1.0).
+Run the MSI to install OpenKJ on Windows x64. For portable use, extract the
+entire ZIP and run `openkj.exe` from the extracted folder. The packages are
+unsigned.

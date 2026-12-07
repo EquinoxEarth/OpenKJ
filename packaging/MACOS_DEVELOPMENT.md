@@ -54,7 +54,8 @@ SoundTouch/EQ audio processing, and synthetic CDG decoding. It never opens the
 real song library or settings. It does not replace a show test with audio output,
 external displays, pitch/tempo changes, break music, recording and real media.
 
-The standalone app is `dist/OpenKJ.app`; the DMG is in `releases/`.
+The standalone app is `dist/OpenKJ.app`; the DMG is
+`releases/openkj-x.y.z-macos-applesilicon.dmg`.
 `SOUNDTOUCH_PLUGIN=/absolute/path/libgstsoundtouch.dylib` remains available for
 an alternate plugin build. Existing developer setups keep their original plugin
 fallback until the portable setup is run. The plugin is still SoundTouch; the
@@ -68,7 +69,7 @@ for subsequent builds. The inventory also includes build-only Homebrew formulae.
 
 ## GitHub builds and prereleases
 
-For releases covering all platforms, use [coordinated prereleases](RELEASING.md).
+For releases covering all platforms, use [the release guide](RELEASING.md).
 The platform-specific tag path below remains available for individual previews.
 
 
@@ -84,7 +85,8 @@ To publish a future prerelease:
 2. Push an annotated tag such as `macos-v2.2.4-prerelease.1` pointing to that
    commit. `macos-vX.Y.Z-preview.N` is also supported.
 3. The workflow checks tag/source/notes versions, builds and verifies the DMG,
-   creates a draft prerelease, uploads the DMG and SHA-256 file, then publishes it.
+   creates a draft prerelease with the SHA-256 hash in the notes, uploads the
+   DMG, then publishes it.
 
 The workflow uses the repository's `GITHUB_TOKEN`; no personal access token,
 local paths, developer signing credentials, or self-hosted runner is required.

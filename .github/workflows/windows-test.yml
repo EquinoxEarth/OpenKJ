@@ -3,11 +3,10 @@ name: Windows
 on:
   push:
     branches: [master]
-    tags: ['windows-v*']
+    tags: ['v*', 'windows-v*']
   pull_request:
     branches: [master]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -18,6 +17,8 @@ concurrency:
 
 jobs:
   build:
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:
@@ -59,27 +60,13 @@ jobs:
           for element in pitch equalizer-10bands cdgparse cdgdec avdec_h264; do
             gst-inspect-1.0 "$element"
           done
-      - name: Validate Windows release tag
+      - name: Validate release version
+        id: version
         env:
           RELEASE_REF: ${{ github.ref }}
         run: |
-          python - <<'PYTHON'
-          import os, pathlib, re
-          ref = os.environ['RELEASE_REF']
-          if ref.startswith('refs/tags/'):
-              match = re.fullmatch(r'refs/tags/(?:windows-)?v(\d+\.\d+\.\d+)(?:-(?:prerelease|preview|beta)\.\d+)?', ref)
-              if not match:
-                  raise SystemExit('Expected vX.Y.Z, an optional beta/preview suffix, or a windows-prefixed platform tag')
-              header = pathlib.Path('src/okjversion.h').read_text(encoding='utf-8')
-              version = re.search(r'OKJ_VERSION_STRING "([^"\n]+)"', header).group(1)
-              parts = [re.search(r'OKJ_VERSION_' + part + r' (\d+)', header).group(1)
-                       for part in ('MAJOR', 'MINOR', 'BUILD')]
-              if version != match[1] or '.'.join(parts) != version:
-                  raise SystemExit('Windows tag and source version do not match')
-              notes = pathlib.Path('packaging/WINDOWS_RELEASE_NOTES.md').read_text(encoding='utf-8')
-              if notes.partition('\n')[0].split()[:3] != ['#', 'OpenKJ', version]:
-                  raise SystemExit('Update packaging/WINDOWS_RELEASE_NOTES.md for this version')
-          PYTHON
+          version=$(python packaging/prepare_release.py version --ref "$RELEASE_REF" --platform windows) || exit
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Configure Qt 6 build
         run: >-
           cmake -S . -B build-windows-dev -G Ninja
@@ -110,18 +97,22 @@ jobs:
         run: ./packaging/check_windows_bundle.ps1 -MediaDirectory build-windows-dev/media-fixtures
       - name: Archive Windows portable bundle
         shell: pwsh
+        env:
+          OPENKJ_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          Compress-Archive -Path dist/OpenKJ-Windows-x64-portable -DestinationPath dist/OpenKJ-Windows-x64-portable.zip
-          (Get-FileHash dist/OpenKJ-Windows-x64-portable.zip -Algorithm SHA256).Hash.ToLower() + '  OpenKJ-Windows-x64-portable.zip' |
-            Set-Content dist/OpenKJ-Windows-x64-portable.zip.sha256
+          $name = "openkj-${env:OPENKJ_VERSION}-windows-x86_64-portable.zip"
+          $zip = "dist/$name"
+          Compress-Archive -Path dist/OpenKJ-Windows-x64-portable -DestinationPath $zip
+          $digest = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path (Get-Location).Path "$zip.sha256"), "$digest  $name`n")
           Copy-Item packaging/WINDOWS_RELEASE_NOTES.md dist/WINDOWS_RELEASE_NOTES.md
       - name: Upload self-contained Windows portable bundle
         uses: actions/upload-artifact@v6
         with:
           name: OpenKJ-Windows-x64-portable
           path: |
-            dist/OpenKJ-Windows-x64-portable.zip
-            dist/OpenKJ-Windows-x64-portable.zip.sha256
+            dist/openkj-${{ steps.version.outputs.version }}-windows-x86_64-portable.zip
+            dist/openkj-${{ steps.version.outputs.version }}-windows-x86_64-portable.zip.sha256
             dist/WINDOWS_RELEASE_NOTES.md
           if-no-files-found: error
       - name: Upload development build and diagnostics
@@ -152,8 +143,10 @@ jobs:
           path: dist
       - name: Verify and extract the tested portable payload
         shell: pwsh
+        env:
+          OPENKJ_VERSION: ${{ needs.build.outputs.version }}
         run: |
-          $zip = 'dist/OpenKJ-Windows-x64-portable.zip'
+          $zip = "dist/openkj-${env:OPENKJ_VERSION}-windows-x86_64-portable.zip"
           $expected = ((Get-Content "$zip.sha256" -Raw).Trim() -split '\s+')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Portable ZIP checksum mismatch' }
           Expand-Archive $zip -DestinationPath dist
@@ -189,12 +182,16 @@ jobs:
           $msi = (Get-ChildItem dist/*.msi).FullName
           $previous = (Get-ChildItem build-windows-msi/previous/*.msi).FullName
           ./packaging/check_windows_msi.ps1 -Installer $msi -PreviousInstaller $previous
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve MSI source commit' }
+          Set-Content dist/source-commit.txt $commit -Encoding ascii
       - uses: actions/upload-artifact@v6
         with:
           name: OpenKJ-Windows-x64-msi
           path: |
             dist/*.msi
             dist/*.msi.sha256
+            dist/source-commit.txt
           if-no-files-found: error
       - name: Upload MSI diagnostics
         if: always()
@@ -229,13 +226,18 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           sha256sum --check -- *.sha256
+          {
+            printf '\n## SHA-256 checksums\n\n```text\n'
+            cat -- ./*.sha256 | tr -d '\r'
+            printf '```\n'
+          } >> WINDOWS_RELEASE_NOTES.md
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" ./*.zip ./*.msi ./*.sha256
+            gh release upload "$RELEASE_TAG" ./*.zip ./*.msi
           else
             VERSION="${RELEASE_TAG#windows-v}"
             VERSION="${VERSION%%-*}"
             gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease --latest=false \
               --title "OpenKJ $VERSION — Windows x64 Preview" --notes-file WINDOWS_RELEASE_NOTES.md
-            gh release upload "$RELEASE_TAG" ./*.zip ./*.msi ./*.sha256
+            gh release upload "$RELEASE_TAG" ./*.zip ./*.msi
             gh release edit "$RELEASE_TAG" --draft=false
           fi

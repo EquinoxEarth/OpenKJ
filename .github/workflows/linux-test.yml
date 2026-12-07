@@ -3,10 +3,10 @@ name: Linux
 on:
   push:
     branches: [master]
+    tags: ['v*']
   pull_request:
     branches: [master]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -25,8 +25,15 @@ jobs:
         shell: bash
     steps:
       - name: Install checkout tools
-        run: dnf install -y git tar gzip findutils
+        run: dnf install -y git tar gzip findutils python3
       - uses: actions/checkout@v5
+      - name: Validate release version
+        id: version
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          version=$(python3 packaging/prepare_release.py version --ref "$RELEASE_REF")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Enable full media codecs in the disposable test container
         run: |
           dnf install -y https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-44.noarch.rpm
@@ -40,6 +47,8 @@ jobs:
           source build-linux-deps/env.sh
           ctest --test-dir build-linux-dev --output-on-failure -V
       - name: Stage Fedora portable archive
+        env:
+          OPENKJ_VERSION: ${{ steps.version.outputs.version }}
         run: |
           cmake --install build-linux-dev --prefix "$PWD/build-linux-dev/stage/usr"
           cp -R build-linux-deps/plugins build-linux-dev/stage/runtime
@@ -61,7 +70,7 @@ jobs:
           LAUNCHER
           chmod +x build-linux-dev/stage/run-openkj.sh
           git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD > build-linux-dev/stage/source-commit.txt
-          archive=OpenKJ-Fedora44-x86_64-portable.tar.gz
+          archive="openkj-${OPENKJ_VERSION}-linux-x86_64.tar.gz"
           tar -C build-linux-dev/stage -czf "build-linux-dev/$archive" .
           (
             cd build-linux-dev
@@ -76,8 +85,8 @@ jobs:
         with:
           name: OpenKJ-Fedora44-x86_64-portable
           path: |
-            build-linux-dev/OpenKJ-Fedora44-x86_64-portable.tar.gz
-            build-linux-dev/OpenKJ-Fedora44-x86_64-portable.tar.gz.sha256
+            build-linux-dev/openkj-${{ steps.version.outputs.version }}-linux-x86_64.tar.gz
+            build-linux-dev/openkj-${{ steps.version.outputs.version }}-linux-x86_64.tar.gz.sha256
           if-no-files-found: error
       - name: Upload diagnostics
         if: always()

@@ -169,23 +169,23 @@ class NetworkHandlingTest : public QObject
         return response;
     }
 
-    static QString assetSuffix()
+    static QString assetNamePattern(bool legacy = false)
     {
 #if defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
-        return "macos-arm64.dmg";
+        return legacy ? "OpenKJ-%1-macos-arm64.dmg" : "openkj-%1-macos-applesilicon.dmg";
 #elif defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64)
-        return "windows-x64.msi";
+        return legacy ? "OpenKJ-%1-windows-x64.msi" : "openkj-%1-windows-x86_64-installer.msi";
 #elif defined(Q_OS_LINUX) && defined(Q_PROCESSOR_X86_64)
-        return "linux-x86_64.flatpak";
+        return legacy ? "OpenKJ-%1-linux-x86_64.flatpak" : "openkj-%1-linux-x86_64.flatpak";
 #else
         return {};
 #endif
     }
 
     static QJsonObject release(const QString &version, const QString &tag, bool preview = false,
-                               bool draft = false, bool compatible = true)
+                               bool draft = false, bool compatible = true, bool legacy = false)
     {
-        const auto asset = QStringLiteral("OpenKJ-%1-%2").arg(version, compatible ? assetSuffix() : "other.zip");
+        const auto asset = compatible ? assetNamePattern(legacy).arg(version) : QStringLiteral("other.zip");
         return {{"tag_name", tag}, {"draft", draft}, {"prerelease", preview},
                 {"assets", QJsonArray{QJsonObject{{"name", asset}, {"state", "uploaded"}, {"size", 1234}}}}};
     }
@@ -373,7 +373,7 @@ private slots:
 
     void updateChecksFilterPlatformAndChannelAndCompareVersions()
     {
-        if (assetSuffix().isEmpty())
+        if (assetNamePattern().isEmpty())
             QSKIP("No release installer for this build");
         settings->setCheckUpdates(true);
         settings->setUpdatesBranch(0);
@@ -389,7 +389,7 @@ private slots:
             release(regular, regularTag),
             release(older, "v" + older + "-beta.10"),
             release(regular, "v" + regular + "-beta.1"),
-            release(preview, "v" + preview + "-preview.1", true),
+            release(preview, "v" + preview + "-preview.1", true, false, true, true),
             release("30000.0.0", "v30000.0.0-beta.1", false, true),
             release("40000.0.0", "v40000.0.0-beta.1", false, false, false),
             release("50000.0.0", "v50000.0.0-beta.1/other"),
@@ -420,7 +420,7 @@ private slots:
 
     void updateErrorsAndMalformedResponsesCleanUpAndAllowRetry()
     {
-        if (assetSuffix().isEmpty())
+        if (assetNamePattern().isEmpty())
             QSKIP("No release installer for this build");
         settings->setCheckUpdates(false);
         ScriptedNetwork network;

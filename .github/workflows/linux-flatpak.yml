@@ -96,7 +96,10 @@ jobs:
       - name: Install bundle and test its Platform runtime without an SDK
         run: |
           cd flatpak-bundle
-          sha256sum --check OpenKJ-Linux-x86_64.flatpak.sha256
+          set -- openkj-*-linux-x86_64.flatpak
+          test "$#" -eq 1
+          sha256sum --check "$1.sha256"
+          export OPENKJ_FLATPAK="$1"
           # Minimal containers have no login session. Supply the standard
           # runtime directory and system bus expected by older Flatpak hosts.
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -106,7 +109,7 @@ jobs:
           [[ "$OPENKJ_BRANCH" == stable || "$OPENKJ_BRANCH" == preview ]]
           dbus-run-session -- bash -euo pipefail -c '
             flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-            flatpak install --user --assumeyes --noninteractive ./OpenKJ-Linux-x86_64.flatpak
+            flatpak install --user --assumeyes --noninteractive ./"$OPENKJ_FLATPAK"
             flatpak info --user "org.openkj.OpenKJ//$OPENKJ_BRANCH"
             flatpak run --user --env=QT_QPA_PLATFORM=offscreen \
               --env=GST_REGISTRY_1_0=/tmp/openkj-clean-install-registry.bin \

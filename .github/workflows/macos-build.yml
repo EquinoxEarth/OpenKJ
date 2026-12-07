@@ -3,11 +3,10 @@ name: macOS
 on:
   push:
     branches: [master]
-    tags: ['macos-v*']
+    tags: ['v*', 'macos-v*']
   pull_request:
     branches: [master]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -25,25 +24,7 @@ jobs:
       - name: Validate release version
         env:
           RELEASE_REF: ${{ github.ref }}
-        run: |
-          python3 - <<'PYTHON'
-          import os, pathlib, re
-          ref = os.environ['RELEASE_REF']
-          if ref.startswith('refs/tags/'):
-              tag = ref.removeprefix('refs/tags/')
-              match = re.fullmatch(r'(?:macos-)?v(\d+\.\d+\.\d+)(?:-(?:prerelease|preview|beta)\.\d+)?', tag)
-              if not match:
-                  raise SystemExit('Expected vX.Y.Z, an optional beta/preview suffix, or a macos-prefixed platform tag')
-              header = pathlib.Path('src/okjversion.h').read_text()
-              version = re.search(r'OKJ_VERSION_STRING "([^"\n]+)"', header).group(1)
-              parts = [re.search(r'OKJ_VERSION_' + part + r' (\d+)', header).group(1)
-                       for part in ('MAJOR', 'MINOR', 'BUILD')]
-              if version != match[1] or '.'.join(parts) != version:
-                  raise SystemExit('Release tag and source version do not match')
-              notes = pathlib.Path('packaging/RELEASE_NOTES.md').read_text()
-              if notes.splitlines()[0].split()[:3] != ['#', 'OpenKJ', version]:
-                  raise SystemExit('Update packaging/RELEASE_NOTES.md for this version')
-          PYTHON
+        run: python3 packaging/prepare_release.py version --ref "$RELEASE_REF" --platform macos
       - name: Set up native development dependencies
         run: ./packaging/setup_macos.sh
       - name: Build and run isolated runtime checks
@@ -59,20 +40,17 @@ jobs:
       - name: Create and verify DMG
         run: ./packaging/create_dmg.sh
       - name: Test bundled runtime and mounted DMG
-        run: python3 packaging/check_macos_runtime.py dist/OpenKJ.app releases/OpenKJ-*-macos-arm64.dmg
+        run: python3 packaging/check_macos_runtime.py dist/OpenKJ.app releases/openkj-*-macos-applesilicon.dmg
       - name: Prepare checksum and release notes
         run: |
-          source build-macos-deps/env.sh
-          python3 - <<'PYTHON'
-          import hashlib, os, pathlib
-          dmg, = pathlib.Path('releases').glob('*.dmg')
-          digest = hashlib.file_digest(dmg.open('rb'), 'sha256').hexdigest()
-          dmg.with_suffix('.dmg.sha256').write_text(f'{digest}  {dmg.name}\n')
-          notes = pathlib.Path('packaging/RELEASE_NOTES.md').read_text()
-          source = os.environ['GITHUB_SERVER_URL'] + '/' + os.environ['GITHUB_REPOSITORY'] + '/commit/' + os.environ['GITHUB_SHA']
-          notes += f'\nSource: [release commit]({source}).\n\nDMG SHA-256: `{digest}`\n'
-          pathlib.Path('releases/RELEASE_NOTES.md').write_text(notes)
-          PYTHON
+          (
+            cd releases
+            set -- openkj-*-macos-applesilicon.dmg
+            test "$#" -eq 1
+            shasum -a 256 "$1" > "$1.sha256"
+            git rev-parse HEAD > source-commit.txt
+          )
+          cp packaging/RELEASE_NOTES.md releases/RELEASE_NOTES.md
       - uses: actions/upload-artifact@v6
         with:
           name: OpenKJ-macos-arm64
@@ -104,14 +82,19 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           sha256sum --check -- *.dmg.sha256
+          {
+            printf '\n## SHA-256 checksums\n\n```text\n'
+            cat -- ./*.dmg.sha256
+            printf '```\n'
+          } >> RELEASE_NOTES.md
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             # Do not overwrite an already published asset on a rerun.
-            gh release upload "$RELEASE_TAG" ./*.dmg ./*.dmg.sha256
+            gh release upload "$RELEASE_TAG" ./*.dmg
           else
             VERSION="${RELEASE_TAG#macos-v}"
             VERSION="${VERSION%%-*}"
             gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease --latest=false \
               --title "OpenKJ $VERSION — Apple Silicon Pre-release" --notes-file RELEASE_NOTES.md
-            gh release upload "$RELEASE_TAG" ./*.dmg ./*.dmg.sha256
+            gh release upload "$RELEASE_TAG" ./*.dmg
             gh release edit "$RELEASE_TAG" --draft=false
           fi

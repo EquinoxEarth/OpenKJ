@@ -12,6 +12,8 @@ scope=(--user)
 if [[ ${OPENKJ_FLATPAK_SYSTEM:-0} == 1 ]]; then scope=(); fi
 flatpak "${scope[@]}" remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
+version=$(python3 packaging/prepare_release.py version)
+bundle="releases/flatpak/openkj-${version}-linux-x86_64.flatpak"
 branch=preview
 if grep -qx '#define OKJ_VERSION_BRANCH "stable"' src/okjversion.h; then
     branch=stable
@@ -35,12 +37,12 @@ env -u GST_PLUGIN_PATH -u GST_PLUGIN_PATH_1_0 -u GST_PLUGIN_SYSTEM_PATH -u GST_P
 
 mkdir -p releases/flatpak
 flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
-    build-flatpak-repo releases/flatpak/OpenKJ-Linux-x86_64.flatpak org.openkj.OpenKJ "$branch"
+    build-flatpak-repo "$bundle" org.openkj.OpenKJ "$branch"
 printf '%s\n' "$branch" > releases/flatpak/branch.txt
-python3 - <<'PY'
-import hashlib, json, pathlib, subprocess
-folder = pathlib.Path('releases/flatpak')
-bundle = folder / 'OpenKJ-Linux-x86_64.flatpak'
+python3 - "$bundle" <<'PY'
+import hashlib, json, pathlib, subprocess, sys
+bundle = pathlib.Path(sys.argv[1])
+folder = bundle.parent
 digest = hashlib.file_digest(bundle.open('rb'), 'sha256').hexdigest()
 bundle.with_suffix('.flatpak.sha256').write_text(f'{digest}  {bundle.name}\n')
 manifest = json.loads(pathlib.Path('packaging/flatpak/org.openkj.OpenKJ.json').read_text())

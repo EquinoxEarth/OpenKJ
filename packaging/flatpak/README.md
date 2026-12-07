@@ -1,6 +1,6 @@
 # OpenKJ Linux x86_64 Flatpak
 
-This experimental package targets Linux x86_64 distributions with Flatpak,
+This package targets Linux x86_64 distributions with Flatpak,
 including Aurora, Fedora, Ubuntu, Debian, Arch and openSUSE. The same bundle
 uses its Flatpak runtime across distributions; it does not link against each
 distribution's Qt or multimedia packages. It uses the KDE 6.11 / Qt 6 runtime, with the SoundTouch pitch and Rust
@@ -12,22 +12,23 @@ The KDE runtime is downloaded through Flathub at installation if needed.
 
 Download the versioned Flatpak from GitHub Releases and run these commands
 from the download folder. For a GitHub Actions build, extract the
-`OpenKJ-Linux-x86_64-flatpak` artifact and use `OpenKJ-Linux-x86_64.flatpak`
-as the bundle filename.
+`OpenKJ-Linux-x86_64-flatpak` artifact. Replace `YOUR-FILE.flatpak` in the commands with
+the filename you downloaded.
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install --user ./OpenKJ-3.0.0-linux-x86_64.flatpak
+flatpak install --user ./YOUR-FILE.flatpak
 flatpak run org.openkj.OpenKJ//stable
 ```
 
 The application also appears in the desktop launcher. The bundle is a locally
 built, unsigned Flatpak bundle; it is not a Flathub publication. To install a
 newer build of the same branch, run the install command with `--reinstall`.
-The `.flatpak.sha256` file supplies the download checksum:
+The GitHub release notes list the public download checksum. CI and local
+builds also provide a `.flatpak.sha256` file:
 
 ```bash
-sha256sum --check OpenKJ-3.0.0-linux-x86_64.flatpak.sha256
+sha256sum --check YOUR-FILE.flatpak.sha256
 ```
 
 The package supports Wayland and X11/XWayland, sound playback and microphone

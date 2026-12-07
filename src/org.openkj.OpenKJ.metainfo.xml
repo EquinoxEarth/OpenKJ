@@ -32,6 +32,11 @@
         <binary>openkj</binary>
     </provides>
     <releases>
+        <release version="4.1.1" date="2026-12-07" type="stable">
+            <description>
+                <p>The update checker recognizes both current and future release package filenames.</p>
+            </description>
+        </release>
         <release version="4.1.0" date="2026-12-06" type="stable">
             <description>
                 <p>Add an idle logo to the Singer Display, time Break Music fade-outs to the start of karaoke audio, and assign new Break Music and rotation shortcuts. Library-wide background normalization scans are opt-in.</p>

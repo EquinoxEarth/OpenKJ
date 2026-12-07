@@ -63,7 +63,8 @@ after testing the portable runtime on a machine without the development SDK.
 
 ## Portable preview ZIP
 
-The `OpenKJ-Windows-x64-portable` CI artifact contains a ZIP and its SHA-256 hash.
+The `OpenKJ-Windows-x64-portable` CI artifact contains
+`openkj-x.y.z-windows-x86_64-portable.zip` and its SHA-256 hash.
 Extract the whole ZIP, then double-click `openkj.exe` inside the extracted
 folder. This bundle includes Qt, the GStreamer plugins/scanner, FFmpeg,
 SoundTouch and their native DLL dependencies; it does not need an MSYS2 install.
@@ -137,7 +138,7 @@ dotnet tool install wix --version 5.0.2 --tool-path build-windows-msi/tools
 ./packaging/build_windows_msi.ps1
 ```
 
-The resulting `dist/OpenKJ-X.Y.Z-windows-x64.msi` and SHA-256 file are uploaded
+The resulting `dist/openkj-x.y.z-windows-x86_64-installer.msi` and SHA-256 file are uploaded
 as `OpenKJ-Windows-x64-msi` after the installation checks pass. Install
 it normally on Windows to check the interactive wizard and real audio/displays.
 The portable ZIP remains available separately. Neither package is code signed.
@@ -146,13 +147,13 @@ upgrading the installer tooling requires reviewing its current terms.
 
 ## Beta and preview releases
 
-For releases covering all platforms, use [coordinated betas and previews](RELEASING.md).
+For releases covering all platforms, use [the release guide](RELEASING.md).
 The platform-specific tag path below remains available for individual previews.
 
 
 The same workflow builds and publishes GitHub prereleases for platform tags such
 as `windows-v2.2.7-beta.1`. The numeric version must match `okjversion.h`
 and `WINDOWS_RELEASE_NOTES.md`. Publishing waits for both the portable runtime
-and MSI lifecycle checks, verifies all checksums, then attaches the ZIP, MSI
-and SHA-256 files. It does not overwrite existing assets on reruns. Branch
+and MSI lifecycle checks, verifies both checksums, then attaches the ZIP and
+MSI and lists their hashes in the release notes. It does not overwrite existing assets on reruns. Branch
 pushes only make artifacts.

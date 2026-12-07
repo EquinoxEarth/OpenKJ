@@ -1,93 +1,56 @@
-[![macOS Apple Silicon](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/macos-build.yml/badge.svg?branch=master)](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/macos-build.yml)
-[![Windows x64](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/windows-test.yml/badge.svg?branch=master)](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/windows-test.yml)
-[![Linux Flatpak](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/linux-flatpak.yml/badge.svg?branch=master)](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/linux-flatpak.yml)
-[![CodeQL](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/codeql-analysis.yml/badge.svg?branch=master)](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/codeql-analysis.yml)
+# OpenKJ
 
-## **Actively Maintained Fork**
+OpenKJ is free, open-source karaoke hosting software for macOS, Windows, and Linux. Run a live singer rotation, manage your song library, and control karaoke playback, Break Music, and audience displays from one app.
 
-Hey, I'm EquinoxEarth. I actively use this software to run my shows, and so I really don't want it to die over time. I'm putting my own time in to update it to newer frameworks and make sure it will continue to run on newer operating systems well into the future. If you decide to use my fork, please report issues so that I can work on them and keep this project alive. I really like this program, and find it way easier to use than most of the other options out there.
+**This is an actively maintained fork by EquinoxEarth.** OpenKJ was created and originally maintained by **T. Isaac Lightburn**. Thank you to Isaac for building OpenKJ, and to Phillip Kirk for his earlier work updating it. [Original OpenKJ repository](https://github.com/OpenKJ/OpenKJ) · [T. Isaac Lightburn](https://github.com/ILightburn) · [Phillip Kirk’s fork](https://github.com/kirkphillip1/OpenKJ)
 
-Thank you Isaac Lightburn for creating this project, and putting your heart into building it. I will keep your dream alive as long as I can.
-Thank you Phillip Kirk for getting this project part of the way to updated!
+## Download and install
 
-OpenKJ
-======
+**[Download the latest release here](https://github.com/EquinoxEarth/OpenKJ/releases/latest)**
 
-Cross-platform open source karaoke show hosting software.
+Under **Assets**, choose the package for your platform.
 
-`master` is the main development branch for the Qt 6 / GStreamer codebase,
-covering macOS Apple Silicon, Windows x64, and Linux x86_64. It supersedes
-the former `macos-qt6-test` branch. Packaged builds remain experimental prereleases.
-The previous main-branch tip is preserved as `archive/pre-qt6-master`.
+| Platform | Package | Installation |
+| --- | --- | --- |
+| macOS (Apple Silicon) | `.dmg` | Open the disk image, drag OpenKJ into **Applications**, then open it from there. The app is ad hoc signed and has no Apple notarization. |
+| Windows (x64) | `.msi` | Run the MSI and follow the installer prompts. The installer is unsigned. |
+| Windows (x64), portable | `.zip` | Extract the entire ZIP to a folder and run `openkj.exe` from that folder. |
+| Linux (x86_64) | `.flatpak` | Install using the Flatpak commands below. |
+| Fedora 44 (x86_64), portable | `.tar.gz` | Extract the archive, install the runtime dependencies listed in the included `LINUX_DEVELOPMENT.md`, then run `./run-openkj.sh` from the extracted folder. |
 
-OpenKJ is a fully featured karaoke hosting program.
-A few features:
-* Save/track/load regular singers
-* Key changer
-* Tempo control
-* EQ
-* End of track silence detection (after last CDG draw command)
-* Rotation ticker on the CDG display
-* Option to use a custom background or display a rotating slide show on the CDG output dialog while idle
-* Fades break music in and out automatically when karaoke tracks start/end
-* Remote request server integration allowing singers to look up and submit songs via the web or mobile apps
-* Automatic performance recording
-* Autoplay karaoke mode
-* Lots of other little things
+On Linux, with Flatpak installed, open a terminal in your download folder. Replace `YOUR-FILE.flatpak` with the filename you downloaded. Flathub provides the KDE runtime used by the bundle.
 
-It currently handles media+g zip files (zip files containing an mp3, wav, or ogg file and a cdg file) and paired mp3 and cdg files. It also can play non-cdg based video files (mkv, mp4, mpg, avi) for both break music and karaoke.
-
-Database entries for the songs are based on the file naming scheme. Custom patterns can also be defined in the program using regular expressions.
-
----
-
-## Building OpenKJ
-
-OpenKJ is built using CMake and requires a C++20 compliant compiler, Qt 6.8 or newer, and GStreamer (including the SoundTouch pitch plugin).
-*Note: `spdlog`, `libzip`, and `taglib` are automatically fetched and built statically using CPM (CMake Package Manager) during configuration.*
-
-### Requirements
-- **Qt 6.8 or newer** (Core, Gui, Sql, Network, NetworkAuth, Widgets, Concurrent, Svg, PrintSupport, Multimedia, WebSockets)
-- **GStreamer** (the macOS setup uses 1.28.x), with audio/video plugins and SoundTouch
-- **CMake** (3.14+)
-- **Ninja** or **Make**
-
----
-
-### **macOS (Apple Silicon)**
-
-Install Apple's Command Line Tools and native Homebrew, then run:
-
-```bash
-./packaging/setup_macos.sh
-source build-macos-deps/env.sh
-cmake --build build-macos-dev --parallel 4
+```sh
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install --user ./YOUR-FILE.flatpak
+flatpak run org.openkj.OpenKJ//stable
 ```
 
-The setup builds the required SoundTouch plugin inside the checkout, configures
-Qt/GStreamer, and records installed dependency versions. See
-[macOS development and automated releases](packaging/MACOS_DEVELOPMENT.md)
-for first-machine setup, IDE use, checks, standalone app packaging, and DMGs.
+## Features
 
----
+- **Singer rotation and queues.** Manage each singer’s song queue, move songs between singers, pause singers, and use autoplay to advance through the rotation. Set an end time for the session to see which singers are projected to miss their next turn.
+- **Regular singers and history.** Save regulars, organize them by venue, and search their performance history to bring past songs back into the queue.
+- **Karaoke playback and audio controls.** Play audio+CD+G ZIPs, paired MP3 and CDG files, and video tracks such as MP4 and MKV. Shift pitch and adjust tempo, route audio to your chosen outputs, and tune separate 10-band EQs for karaoke and Break Music. On macOS, estimate a track’s musical key from the Database or singer queue.
+- **Break Music and sound effects.** Crossfade between tracks and automatically fade Break Music around karaoke performances. Adjust how Break Music covers quiet intros, and trigger sound clips from the Sounds panel with its own volume and audio output.
+- **Audience displays.** Show lyrics and a rotation ticker on the Singer Display or list upcoming singers on a separate Rotation Display. Customize the idle Singer Display with a background, slideshow, or venue logo.
+- **Song library management.** Scan local and external folders into a searchable database, use custom filename patterns to extract song details, compare versions, verify exact copies, and set brand priority for Song ID sorting. Optional background loudness scans prepare tracks for volume normalization.
+- **Song requests and recording.** Connect a compatible request server so singers can browse the songbook and submit requests remotely. Record performances using a microphone input.
+- **Show analytics and shortcuts.** See which singers are ready in the current rotation, track session and daily activity when enabled, and review lifetime song play counts. Assign hotkeys for common playback and rotation actions.
 
-### **Linux (Fedora Qt 6 development build)**
+## Development and support
 
-An installable [Linux Flatpak preview](packaging/flatpak/README.md) targets compatible x86_64 Flatpak desktops
-and has been tested on Bazzite, with SoundTouch and CDG included in the package.
+The `master` branch uses C++20, CMake, Qt 6.8 or newer, and GStreamer with the SoundTouch pitch plugin. See the platform guides for dependencies, builds, and tests.
 
-The initial Linux target is Fedora 44 x86_64, using Qt 6 and GStreamer with
-SoundTouch, CDG and FFmpeg codecs. See [Fedora development](packaging/LINUX_DEVELOPMENT.md)
-for dependency setup, native builds, automated runtime checks and the development
-artifact. VLC is not required.
+- [macOS development](packaging/MACOS_DEVELOPMENT.md)
+- [Windows development](packaging/WINDOWS_DEVELOPMENT.md)
+- [Linux development](packaging/LINUX_DEVELOPMENT.md)
+- [Release process](packaging/RELEASING.md)
 
----
+[![macOS Apple Silicon](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/macos-build.yml/badge.svg?branch=master)](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/macos-build.yml)
+[![Windows x64](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/windows-test.yml/badge.svg?branch=master)](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/windows-test.yml)
+[![Linux Flatpak](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/linux-test.yml/badge.svg?branch=master)](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/linux-test.yml)
+[![CodeQL](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/codeql-analysis.yml/badge.svg?branch=master)](https://github.com/EquinoxEarth/OpenKJ/actions/workflows/codeql-analysis.yml)
 
-### **Windows (Qt 6 development and portable preview)**
+For help with this fork or to report a bug, include your OpenKJ version and operating system. [Open an issue](https://github.com/EquinoxEarth/OpenKJ/issues)
 
-Windows x64 uses a consistent MSYS2 UCRT64 compiler, Qt 6 and GStreamer stack.
-See [Windows development and portable preview](packaging/WINDOWS_DEVELOPMENT.md)
-for setup, runtime checks, the portable ZIP and the MSI installer produced by CI.
-
-See [coordinated prereleases](packaging/RELEASING.md) for building and publishing
-all supported platform packages together.
+OpenKJ is licensed under the GNU General Public License v3.0 or later. [License](LICENSE)

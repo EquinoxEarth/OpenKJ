@@ -1,30 +1,32 @@
-# OpenKJ 4.0.0
+# OpenKJ 4.1.0
 
-OpenKJ 4.0.0 adds karaoke library management and show analytics, and brings Break Music and sound effects into the main Media Controls. These notes cover changes since 3.4.0.
+OpenKJ 4.1.0 adds idle branding for the Singer Display, smoother transitions from Break Music into karaoke, and on-demand karaoke key estimation on macOS. These notes cover changes since 4.0.0.
 
 ## Downloads
 
 | Platform | Package | How to use it |
 | --- | --- | --- |
-| Windows x64 | `OpenKJ-4.0.0-windows-x64.msi` | Run the installer. |
-| Windows x64 | `OpenKJ-4.0.0-windows-x64.zip` | Extract the entire archive and run `openkj.exe` with the bundled DLLs and plugins in place. |
-| macOS Apple Silicon | `OpenKJ-4.0.0-macos-arm64.dmg` | Open the DMG and copy OpenKJ to Applications. The app is ad hoc signed and has no Apple notarization. |
-| Linux x86_64 | `OpenKJ-4.0.0-linux-x86_64.flatpak` | Install with `flatpak install --user ./OpenKJ-4.0.0-linux-x86_64.flatpak`, then launch with `flatpak run org.openkj.OpenKJ//stable`. The KDE runtime is available from Flathub. |
-| Fedora 44 x86_64 | `OpenKJ-4.0.0-linux-fedora44-x86_64-portable.tar.gz` | Extract the archive, install the Fedora dependencies listed in the included `LINUX_DEVELOPMENT.md`, and run `./run-openkj.sh`. |
+| Windows x64 | `OpenKJ-4.1.0-windows-x64.msi` | Run the installer. |
+| Windows x64 | `OpenKJ-4.1.0-windows-x64.zip` | Extract the entire archive and run `openkj.exe` with the bundled DLLs and plugins in place. |
+| macOS Apple Silicon | `OpenKJ-4.1.0-macos-arm64.dmg` | Open the DMG and copy OpenKJ to Applications. The app is ad hoc signed and has no Apple notarization. |
+| Linux x86_64 | `OpenKJ-4.1.0-linux-x86_64.flatpak` | Install with `flatpak install --user ./OpenKJ-4.1.0-linux-x86_64.flatpak`, then launch with `flatpak run org.openkj.OpenKJ//stable`. The KDE runtime is available from Flathub. |
+| Fedora 44 x86_64 | `OpenKJ-4.1.0-linux-fedora44-x86_64-portable.tar.gz` | Extract the archive, install the Fedora dependencies listed in the included `LINUX_DEVELOPMENT.md`, and run `./run-openkj.sh`. |
 
 The Windows packages are unsigned. Back up your OpenKJ data before upgrading. Each package has a SHA-256 checksum, and `SHA256SUMS` lists the checksums for all five downloads.
 
-## Karaoke library and search
+## Playback and hotkeys
 
-- Manage tracks from the Library tab and set Brand Priority to control how Song IDs sort. [Library management](https://github.com/EquinoxEarth/OpenKJ/commit/21764046)
-- Clear search fields in place and use more consistent search controls across karaoke views. [Search fields](https://github.com/EquinoxEarth/OpenKJ/commit/b172df3a) · [Database controls](https://github.com/EquinoxEarth/OpenKJ/commit/e37a250e)
+- Time the Break Music fade-out to the start of karaoke audio so Break Music can cover quiet intros. Adjust the intro fade in playback settings. [Break Music transitions](https://github.com/EquinoxEarth/OpenKJ/commit/586d160b)
+- Assign hotkeys to skip or crossfade Break Music, toggle the Rotation Display, and open Paused Singers. Hotkeys are grouped by function in Settings. [New shortcuts](https://github.com/EquinoxEarth/OpenKJ/commit/2990ff01) · [Hotkey settings](https://github.com/EquinoxEarth/OpenKJ/commit/c266cc68)
+- The Sounds panel discovers audio outputs in the background. [Sounds audio outputs](https://github.com/EquinoxEarth/OpenKJ/commit/7770675e)
 
-## Analytics and rotation
+## Audience displays
 
-- See recent turnout, live rotation readiness, and lifetime song play counts in Analytics. [Analytics](https://github.com/EquinoxEarth/OpenKJ/commit/4fe47e8f)
-- Session and day activity tracking is opt-in and OpenKJ remembers your choice. When you stop tracking, you can keep or delete the current session. Lifetime song play counts are recorded separately. [Activity tracking](https://github.com/EquinoxEarth/OpenKJ/commit/e0673eba)
+- Add an idle logo to the Singer Display between songs, with adjustable size and an optional shadow. Display backgrounds fill the screen with a centered crop that preserves their proportions. [Idle logo](https://github.com/EquinoxEarth/OpenKJ/commit/9402e64d) · [Background scaling](https://github.com/EquinoxEarth/OpenKJ/commit/68e6e79e)
+- Find Singer Display and Rotation Display under Display settings. Video aspect ratio and CD+G playback settings apply to the current video, and slideshows start at the saved interval. [Display settings](https://github.com/EquinoxEarth/OpenKJ/commit/a80819ad) · [Video controls](https://github.com/EquinoxEarth/OpenKJ/commit/921f5849)
 
-## Media Controls
+## Karaoke library
 
-- Control Break Music from the main Media Controls and see the current karaoke track below the preview. Break Music can resume after detecting a quiet CD+G ending. [Media Controls](https://github.com/EquinoxEarth/OpenKJ/commit/b6cd2c54) · [CD+G endings](https://github.com/EquinoxEarth/OpenKJ/commit/b1bb7ada)
-- The collapsible Sounds panel replaces Sound Clips. Rename, reorder, or remove sounds, seek or stop playback, and save a separate volume and audio output for the panel. [Sounds panel](https://github.com/EquinoxEarth/OpenKJ/commit/88987e5c)
+- On macOS, right-click a song in the Database or singer queue and choose **Estimate Key** to analyze the audio. [Key estimation](https://github.com/EquinoxEarth/OpenKJ/commit/f8b11414)
+- Library-wide background normalization scans are opt-in under Database → Scanning. OpenKJ still caches track gain at song startup. [Normalization scans](https://github.com/EquinoxEarth/OpenKJ/commit/a5d0a3ed)
+- Database settings group Scanning and Search separately, and the manual search button is labeled **Search**. [Database settings](https://github.com/EquinoxEarth/OpenKJ/commit/f963dcd8) · [Search button](https://github.com/EquinoxEarth/OpenKJ/commit/d6942f87)

@@ -32,6 +32,11 @@
         <binary>openkj</binary>
     </provides>
     <releases>
+        <release version="4.1.0" date="2026-12-06" type="stable">
+            <description>
+                <p>Add an idle logo to the Singer Display, time Break Music fade-outs to the start of karaoke audio, and assign new Break Music and rotation shortcuts. Library-wide background normalization scans are opt-in.</p>
+            </description>
+        </release>
         <release version="4.0.0" date="2026-12-05" type="stable">
             <description>
                 <p>Manage the karaoke library and set song manufacturer priority. See live rotation readiness and lifetime song plays, with optional session activity tracking. Media Controls now include Break Music and a collapsible Sounds panel.</p>

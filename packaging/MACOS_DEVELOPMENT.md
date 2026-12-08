@@ -55,7 +55,7 @@ real song library or settings. It does not replace a show test with audio output
 external displays, pitch/tempo changes, break music, recording and real media.
 
 The standalone app is `dist/OpenKJ.app`; the DMG is
-`releases/openkj-x.y.z-macos-applesilicon.dmg`.
+`releases/OpenKJ-x.y.z-macos-arm64.dmg`.
 `SOUNDTOUCH_PLUGIN=/absolute/path/libgstsoundtouch.dylib` remains available for
 an alternate plugin build. Existing developer setups keep their original plugin
 fallback until the portable setup is run. The plugin is still SoundTouch; the

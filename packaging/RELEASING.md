@@ -57,22 +57,21 @@ individual checksum files are available in Actions.
    Upload these five packages from the staging directory, using the actual
    numeric version in place of `x.y.z`.
 
-   - `openkj-x.y.z-windows-x86_64-installer.msi`
-   - `openkj-x.y.z-windows-x86_64-portable.zip`
-   - `openkj-x.y.z-macos-applesilicon.dmg`
-   - `openkj-x.y.z-linux-x86_64.tar.gz`
-   - `openkj-x.y.z-linux-x86_64.flatpak`
+   - `OpenKJ-x.y.z-windows-x86_64-installer.msi`
+   - `OpenKJ-x.y.z-windows-x86_64-portable.zip`
+   - `OpenKJ-x.y.z-macos-arm64.dmg`
+   - `OpenKJ-x.y.z-linux-x86_64.tar.gz`
+   - `OpenKJ-x.y.z-linux-x86_64.flatpak`
 
 3. Review the five uploads and the checksum lines, then publish. For stable
    releases, select **Set as latest release**. For preview builds, select
    **This is a pre-release**.
 
-OpenKJ 4.1.1 is the bridge release. After staging, give the Windows MSI,
-macOS DMG, and Linux Flatpak the three legacy names listed in the 4.1.1
-release notes. Update the filenames in the generated SHA-256 section to match
-the uploads. Renaming keeps the hash values the same. The portable packages
-use the regular names. Starting with the release after 4.1.1, publish all five
-files using the names shown above.
+OpenKJ 4.1.1 is the bridge release. After staging, rename the Windows MSI to
+`OpenKJ-4.1.1-windows-x64.msi` and update its filename in the generated SHA-256
+section. Renaming keeps the hash value the same. The macOS DMG and Linux
+Flatpak already use the names earlier updaters expect. Starting with the
+release after 4.1.1, publish all five files using the names shown above.
 
 Platform-only `windows-v*` and `macos-v*` tags still publish a prerelease
 through their own workflow, with that platform's packages and inline hashes.

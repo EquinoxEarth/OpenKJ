@@ -17,7 +17,7 @@ VERSION_TAG = r'v(\d+\.\d+\.\d+)(?:-(prerelease|preview|beta)\.\d+)?'
 PACKAGES = (
     ('windows-msi', 'windows-x86_64-installer.msi'),
     ('windows-zip', 'windows-x86_64-portable.zip'),
-    ('macos', 'macos-applesilicon.dmg'),
+    ('macos', 'macos-arm64.dmg'),
     ('linux-portable', 'linux-x86_64.tar.gz'),
     ('linux', 'linux-x86_64.flatpak'),
 )
@@ -70,7 +70,7 @@ def prepare(artifacts, destination, tag, commit, root=ROOT):
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('Expected a full source commit SHA')
     version = release_version(f'refs/tags/{tag}', root=root)
-    files = {platform: artifacts / platform / f'openkj-{version}-{suffix}'
+    files = {platform: artifacts / platform / f'OpenKJ-{version}-{suffix}'
              for platform, suffix in PACKAGES}
 
     checksums = []

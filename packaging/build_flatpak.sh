@@ -13,7 +13,7 @@ if [[ ${OPENKJ_FLATPAK_SYSTEM:-0} == 1 ]]; then scope=(); fi
 flatpak "${scope[@]}" remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
 version=$(python3 packaging/prepare_release.py version)
-bundle="releases/flatpak/openkj-${version}-linux-x86_64.flatpak"
+bundle="releases/flatpak/OpenKJ-${version}-linux-x86_64.flatpak"
 branch=preview
 if grep -qx '#define OKJ_VERSION_BRANCH "stable"' src/okjversion.h; then
     branch=stable

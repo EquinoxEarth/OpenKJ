@@ -100,7 +100,7 @@ jobs:
         env:
           OPENKJ_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $name = "openkj-${env:OPENKJ_VERSION}-windows-x86_64-portable.zip"
+          $name = "OpenKJ-${env:OPENKJ_VERSION}-windows-x86_64-portable.zip"
           $zip = "dist/$name"
           Compress-Archive -Path dist/OpenKJ-Windows-x64-portable -DestinationPath $zip
           $digest = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -111,8 +111,8 @@ jobs:
         with:
           name: OpenKJ-Windows-x64-portable
           path: |
-            dist/openkj-${{ steps.version.outputs.version }}-windows-x86_64-portable.zip
-            dist/openkj-${{ steps.version.outputs.version }}-windows-x86_64-portable.zip.sha256
+            dist/OpenKJ-${{ steps.version.outputs.version }}-windows-x86_64-portable.zip
+            dist/OpenKJ-${{ steps.version.outputs.version }}-windows-x86_64-portable.zip.sha256
             dist/WINDOWS_RELEASE_NOTES.md
           if-no-files-found: error
       - name: Upload development build and diagnostics
@@ -146,7 +146,7 @@ jobs:
         env:
           OPENKJ_VERSION: ${{ needs.build.outputs.version }}
         run: |
-          $zip = "dist/openkj-${env:OPENKJ_VERSION}-windows-x86_64-portable.zip"
+          $zip = "dist/OpenKJ-${env:OPENKJ_VERSION}-windows-x86_64-portable.zip"
           $expected = ((Get-Content "$zip.sha256" -Raw).Trim() -split '\s+')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Portable ZIP checksum mismatch' }
           Expand-Archive $zip -DestinationPath dist

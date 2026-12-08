@@ -40,12 +40,12 @@ jobs:
       - name: Create and verify DMG
         run: ./packaging/create_dmg.sh
       - name: Test bundled runtime and mounted DMG
-        run: python3 packaging/check_macos_runtime.py dist/OpenKJ.app releases/openkj-*-macos-applesilicon.dmg
+        run: python3 packaging/check_macos_runtime.py dist/OpenKJ.app releases/OpenKJ-*-macos-arm64.dmg
       - name: Prepare checksum and release notes
         run: |
           (
             cd releases
-            set -- openkj-*-macos-applesilicon.dmg
+            set -- OpenKJ-*-macos-arm64.dmg
             test "$#" -eq 1
             shasum -a 256 "$1" > "$1.sha256"
             git rev-parse HEAD > source-commit.txt

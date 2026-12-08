@@ -64,7 +64,7 @@ after testing the portable runtime on a machine without the development SDK.
 ## Portable preview ZIP
 
 The `OpenKJ-Windows-x64-portable` CI artifact contains
-`openkj-x.y.z-windows-x86_64-portable.zip` and its SHA-256 hash.
+`OpenKJ-x.y.z-windows-x86_64-portable.zip` and its SHA-256 hash.
 Extract the whole ZIP, then double-click `openkj.exe` inside the extracted
 folder. This bundle includes Qt, the GStreamer plugins/scanner, FFmpeg,
 SoundTouch and their native DLL dependencies; it does not need an MSYS2 install.
@@ -138,7 +138,7 @@ dotnet tool install wix --version 5.0.2 --tool-path build-windows-msi/tools
 ./packaging/build_windows_msi.ps1
 ```
 
-The resulting `dist/openkj-x.y.z-windows-x86_64-installer.msi` and SHA-256 file are uploaded
+The resulting `dist/OpenKJ-x.y.z-windows-x86_64-installer.msi` and SHA-256 file are uploaded
 as `OpenKJ-Windows-x64-msi` after the installation checks pass. Install
 it normally on Windows to check the interactive wizard and real audio/displays.
 The portable ZIP remains available separately. Neither package is code signed.

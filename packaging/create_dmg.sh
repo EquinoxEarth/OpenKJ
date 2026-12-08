@@ -32,7 +32,7 @@ fi
 [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "ERROR: Unsafe version string: $VERSION" >&2; exit 1; }
 
 mkdir -p "$OUTDIR"
-DMG="$OUTDIR/openkj-${VERSION}-macos-applesilicon.dmg"
+DMG="$OUTDIR/OpenKJ-${VERSION}-macos-arm64.dmg"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/openkj-dmg.XXXXXXXX")"
 cleanup() { rm -rf "$STAGE"; }
 trap cleanup EXIT

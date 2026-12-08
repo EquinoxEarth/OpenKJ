@@ -96,7 +96,7 @@ jobs:
       - name: Install bundle and test its Platform runtime without an SDK
         run: |
           cd flatpak-bundle
-          set -- openkj-*-linux-x86_64.flatpak
+          set -- OpenKJ-*-linux-x86_64.flatpak
           test "$#" -eq 1
           sha256sum --check "$1.sha256"
           export OPENKJ_FLATPAK="$1"

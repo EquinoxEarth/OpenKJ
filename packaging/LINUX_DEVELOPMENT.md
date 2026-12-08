@@ -66,7 +66,7 @@ SoundTouch/EQ and CDG checks. CI installs codecs into its disposable container;
 it does not change a user's machine or publish a release.
 
 The resulting `OpenKJ-Fedora44-x86_64-portable` artifact contains
-`openkj-x.y.z-linux-x86_64.tar.gz` with the executable, desktop metadata, the local CDG plugin if one was built,
+`OpenKJ-x.y.z-linux-x86_64.tar.gz` with the executable, desktop metadata, the local CDG plugin if one was built,
 and an RPM version inventory. Extract it and run `./run-openkj.sh` on Fedora 44
 with the dependencies above installed. It is **not a self-contained AppImage**.
 The existing optional AppImage CMake path is not used by this workflow.

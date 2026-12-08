@@ -33,15 +33,15 @@ class ReleaseIntegrityTests(unittest.TestCase):
         self.tag = f'v{self.version}'
         for name in ('macos', 'windows-zip', 'windows-msi', 'linux', 'linux-portable'):
             (self.inputs / name).mkdir(parents=True)
-        self.zip = self.inputs / f'windows-zip/openkj-{self.version}-windows-x86_64-portable.zip'
+        self.zip = self.inputs / f'windows-zip/OpenKJ-{self.version}-windows-x86_64-portable.zip'
         with zipfile.ZipFile(self.zip, 'w') as archive:
             archive.writestr('OpenKJ-Windows-x64-portable/manifest.json', json.dumps({'commit': self.commit}))
-        self.package = self.inputs / f'windows-msi/openkj-{self.version}-windows-x86_64-installer.msi'
-        self.portable = self.inputs / f'linux-portable/openkj-{self.version}-linux-x86_64.tar.gz'
+        self.package = self.inputs / f'windows-msi/OpenKJ-{self.version}-windows-x86_64-installer.msi'
+        self.portable = self.inputs / f'linux-portable/OpenKJ-{self.version}-linux-x86_64.tar.gz'
         self.write_portable(self.commit)
         self.files = [self.zip, self.package, self.portable,
-                      self.inputs / f'macos/openkj-{self.version}-macos-applesilicon.dmg',
-                      self.inputs / f'linux/openkj-{self.version}-linux-x86_64.flatpak']
+                      self.inputs / f'macos/OpenKJ-{self.version}-macos-arm64.dmg',
+                      self.inputs / f'linux/OpenKJ-{self.version}-linux-x86_64.flatpak']
         for path in self.files:
             if not path.exists():
                 path.write_bytes(b'package fixture')

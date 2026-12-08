@@ -24,7 +24,7 @@ $license = Join-Path (Resolve-Path 'build-windows-msi').Path 'LICENSE.rtf'
 $text = [IO.File]::ReadAllText((Join-Path $root 'LICENSE'))
 $text = $text.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}').Replace("`r", '').Replace("`n", '\par ')
 [IO.File]::WriteAllText($license, '{\rtf1\ansi\deff0 {\fonttbl {\f0 Courier New;}}\f0\fs16 ' + $text + '}', [Text.Encoding]::ASCII)
-$msi = Join-Path $output "openkj-$Version-windows-x86_64-installer.msi"
+$msi = Join-Path $output "OpenKJ-$Version-windows-x86_64-installer.msi"
 & $wixPath build (Join-Path $PSScriptRoot 'windows/OpenKJ.wxs') -arch x64 `
     -ext WixToolset.UI.wixext/5.0.2 -d "AppVersion=$Version" -d "PayloadDir=$bundle" `
     -d "RepoDir=$root" -d "LicenseRtf=$license" -o $msi

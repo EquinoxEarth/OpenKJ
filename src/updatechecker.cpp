@@ -16,14 +16,13 @@ const QString releaseApi = QStringLiteral("https://api.github.com/repos/EquinoxE
 QStringList platformAssetPatterns()
 {
 #if defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
-    return {QStringLiteral("openkj-%1-macos-applesilicon.dmg"),
-            QStringLiteral("OpenKJ-%1-macos-arm64.dmg")};
+    return {QStringLiteral("OpenKJ-%1-macos-arm64.dmg"),
+            QStringLiteral("OpenKJ-%1-macos-applesilicon.dmg")};
 #elif defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64)
-    return {QStringLiteral("openkj-%1-windows-x86_64-installer.msi"),
+    return {QStringLiteral("OpenKJ-%1-windows-x86_64-installer.msi"),
             QStringLiteral("OpenKJ-%1-windows-x64.msi")};
 #elif defined(Q_OS_LINUX) && defined(Q_PROCESSOR_X86_64)
-    return {QStringLiteral("openkj-%1-linux-x86_64.flatpak"),
-            QStringLiteral("OpenKJ-%1-linux-x86_64.flatpak")};
+    return {QStringLiteral("OpenKJ-%1-linux-x86_64.flatpak")};
 #else
     return {};
 #endif
@@ -36,7 +35,7 @@ bool hasInstaller(const QJsonObject &release, const QString &version, const QStr
         names.append(pattern.arg(version));
     for (const auto &asset : release.value("assets").toArray()) {
         const auto object = asset.toObject();
-        if (names.contains(object.value("name").toString()) && object.value("state").toString() == "uploaded" &&
+        if (names.contains(object.value("name").toString(), Qt::CaseInsensitive) && object.value("state").toString() == "uploaded" &&
             object.value("size").toDouble() > 0)
             return true;
     }

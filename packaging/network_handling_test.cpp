@@ -172,11 +172,11 @@ class NetworkHandlingTest : public QObject
     static QString assetNamePattern(bool legacy = false)
     {
 #if defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
-        return legacy ? "OpenKJ-%1-macos-arm64.dmg" : "openkj-%1-macos-applesilicon.dmg";
+        return legacy ? "openkj-%1-macos-applesilicon.dmg" : "OpenKJ-%1-macos-arm64.dmg";
 #elif defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64)
-        return legacy ? "OpenKJ-%1-windows-x64.msi" : "openkj-%1-windows-x86_64-installer.msi";
+        return legacy ? "OpenKJ-%1-windows-x64.msi" : "OpenKJ-%1-windows-x86_64-installer.msi";
 #elif defined(Q_OS_LINUX) && defined(Q_PROCESSOR_X86_64)
-        return legacy ? "OpenKJ-%1-linux-x86_64.flatpak" : "openkj-%1-linux-x86_64.flatpak";
+        return legacy ? "openkj-%1-linux-x86_64.flatpak" : "OpenKJ-%1-linux-x86_64.flatpak";
 #else
         return {};
 #endif

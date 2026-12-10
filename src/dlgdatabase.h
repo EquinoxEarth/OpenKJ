@@ -78,6 +78,7 @@ public:
 signals:
     void databaseAboutToUpdate();
     void databaseUpdateComplete();
+    void missingFilesRemoved();
     void databaseCleared();
     void databaseSongAdded();
     void songChanged(int songId);

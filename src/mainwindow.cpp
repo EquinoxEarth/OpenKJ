@@ -820,6 +820,11 @@ void MainWindow::setupConnections() {
         m_historyRefreshPending = true;
         databaseUpdated();
     });
+    connect(dbDialog.get(), &DlgDatabase::missingFilesRemoved, this, [this] {
+        if (m_qModel.getSingerId() >= 0)
+            m_qModel.loadSinger(m_qModel.getSingerId());
+        m_rotModel.loadData();
+    });
     connect(dbDialog.get(), &DlgDatabase::songChanged, this, [this](int id) {
         refreshLibrarySong(id);
         m_libraryTab->invalidate();

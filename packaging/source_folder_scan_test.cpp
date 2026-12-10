@@ -85,7 +85,8 @@ private slots:
         exec("CREATE TABLE historySongs (id INTEGER PRIMARY KEY, historySinger INT NOT NULL, filepath TEXT NOT NULL, "
              "artist TEXT, title TEXT, songid TEXT, keychange INT DEFAULT 0, plays INT DEFAULT 0, lastplay TIMESTAMP)");
         exec("CREATE INDEX idx_historySongs_path_singer ON historySongs(filepath, historySinger)");
-        exec("CREATE TABLE queuesongs (song INT)");
+        exec("CREATE TABLE queuesongs (qsongid INTEGER PRIMARY KEY, singer INT, song INTEGER NOT NULL, "
+             "keychg INT, played INT, position INT)");
         exec("CREATE TABLE regularsongs (songid INT)");
     }
     void cleanup()
@@ -118,7 +119,7 @@ private slots:
         song(4, temporary.filePath(neighborName) + "/unrelated.mp4");
         song(5, source + "Sibling/unrelated.mp4");
         song(6, temporary.filePath("disconnected/untouched.mp4"));
-        exec("INSERT INTO queuesongs VALUES (4), (6)");
+        exec("INSERT INTO queuesongs (song) VALUES (4), (6)");
         exec("INSERT INTO regularsongs VALUES (4), (6)");
         DbUpdater updater;
         QVERIFY(updater.process({source + "/./"}, DbUpdater::PrepareForRemovalOfMissing));
@@ -214,7 +215,7 @@ private slots:
         DbUpdater updater;
         QVERIFY(updater.addFilesToDatabase({oldPath}));
         exec("UPDATE dbsongs SET songid = 7, plays = 12");
-        exec("INSERT INTO queuesongs VALUES (7)");
+        exec("INSERT INTO queuesongs (song) VALUES (7)");
         historySong(1, 10, oldPath, -3, 4);
         historySong(2, 20, oldPath, 2, 5);
         historySong(3, 30, newPath, 5, 6);
@@ -429,6 +430,76 @@ private slots:
         exec("UPDATE dbsongs SET path = path || '.updated' WHERE songid = 3");
         QVERIFY(updater.removeMissingFilesFromDatabase());
         QCOMPARE(ids(), QList<int>({1, 3}));
+    }
+
+    void confirmedRemovalCompactsAffectedQueues_data()
+    {
+        QTest::addColumn<int>("missingSong");
+        QTest::addColumn<bool>("rejectUpdate");
+        QTest::newRow("first") << 1 << false;
+        QTest::newRow("middle") << 2 << false;
+        QTest::newRow("rollback") << 1 << true;
+    }
+
+    void confirmedRemovalCompactsAffectedQueues()
+    {
+        QFETCH(int, missingSong);
+        QFETCH(bool, rejectUpdate);
+        const auto source = folder("queue-cleanup-" + QString::fromUtf8(QTest::currentDataTag()));
+        for (int id = 1; id <= 5; ++id) {
+            const auto path = source + QString("/song-%1.mp4").arg(id);
+            song(id, path);
+            if (id != missingSong)
+                touch(path);
+        }
+        exec("INSERT INTO queuesongs VALUES "
+             "(11, 1, 1, -1, 0, 0), (12, 1, 2, 2, 0, 1), "
+             "(14, 1, 3, -3, 1, 3), (13, 1, 4, 4, 0, 3), "
+             "(21, 2, 1, 1, 0, 0), (22, 2, 2, -2, 1, 1), (23, 2, 5, 0, 0, 2), "
+             "(31, 3, 5, 3, 0, 9)");
+        exec("INSERT INTO regularsongs VALUES (1), (2), (5)");
+        exec("CREATE TRIGGER reject_unaffected_queue BEFORE UPDATE ON queuesongs WHEN OLD.singer = 3 "
+             "BEGIN SELECT RAISE(ABORT, 'unaffected queue was rewritten'); END");
+        if (rejectUpdate) {
+            exec("CREATE TRIGGER reject_compaction BEFORE UPDATE OF position ON queuesongs "
+                 "WHEN OLD.qsongid = 22 BEGIN SELECT RAISE(ABORT, 'rejected compaction'); END");
+        }
+
+        const auto result = DbUpdater::scanAsync(database.databaseName(), {source},
+            DbUpdater::PrepareForRemovalOfMissing, std::make_shared<DbUpdater::ScanState>()).result();
+        QVERIFY2(result.success, qPrintable(result.errors.join("\n")));
+        QCOMPARE(result.missing.size(), 1);
+        QCOMPARE(result.missing.first().id, missingSong);
+        const auto removal = DbUpdater::removeMissingAsync(database.databaseName(), {source}, result.missing,
+            std::make_shared<DbUpdater::ScanState>()).result();
+        if (rejectUpdate) {
+            QVERIFY(!removal.success);
+            QVERIFY(removal.errors.join(" ").contains("rejected compaction"));
+            QCOMPARE(ids(), QList<int>({1, 2, 3, 4, 5}));
+        } else {
+            QVERIFY2(removal.success, qPrintable(removal.errors.join("\n")));
+            QCOMPARE(ids().contains(missingSong), false);
+        }
+
+        QSqlQuery query(database);
+        QVERIFY(query.exec("SELECT qsongid, position, keychg, played FROM queuesongs "
+                           "ORDER BY singer, position, qsongid"));
+        QList<QList<int>> saved;
+        while (query.next())
+            saved.append({query.value(0).toInt(), query.value(1).toInt(), query.value(2).toInt(), query.value(3).toInt()});
+        if (rejectUpdate) {
+            QCOMPARE(saved, (QList<QList<int>>{{11, 0, -1, 0}, {12, 1, 2, 0}, {13, 3, 4, 0}, {14, 3, -3, 1},
+                                               {21, 0, 1, 0}, {22, 1, -2, 1}, {23, 2, 0, 0}, {31, 9, 3, 0}}));
+        } else if (missingSong == 1) {
+            QCOMPARE(saved, (QList<QList<int>>{{12, 0, 2, 0}, {13, 1, 4, 0}, {14, 2, -3, 1},
+                                               {22, 0, -2, 1}, {23, 1, 0, 0}, {31, 9, 3, 0}}));
+        } else {
+            QCOMPARE(saved, (QList<QList<int>>{{11, 0, -1, 0}, {13, 1, 4, 0}, {14, 2, -3, 1},
+                                               {21, 0, 1, 0}, {23, 1, 0, 0}, {31, 9, 3, 0}}));
+        }
+        QVERIFY(query.exec("SELECT COUNT(*) FROM regularsongs"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(), rejectUpdate ? 3 : 2);
     }
 
     void sourceDisappearsDuringScan()

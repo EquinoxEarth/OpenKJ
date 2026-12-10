@@ -302,6 +302,8 @@ void DlgDatabase::confirmMissingFiles(const QList<DbUpdater::MissingFile> &files
 
 void DlgDatabase::finishScan(const DbUpdater::ScanResult &result)
 {
+    if (m_removingMissing && result.success)
+        emit missingFilesRemoved();
     if (result.success || m_removingMissing)
         emit databaseUpdateComplete();
 

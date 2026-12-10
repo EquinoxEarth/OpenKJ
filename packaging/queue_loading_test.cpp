@@ -272,6 +272,32 @@ private slots:
         QCOMPARE(value(QString("SELECT singer FROM queuesongs WHERE qsongid = %1").arg(added)).toInt(), 2);
         QCOMPARE(value(QString("SELECT keychg FROM queuesongs WHERE qsongid = %1").arg(added)).toInt(), -1);
     }
+    void appendUsesSavedPositionBeforeCleanupReload()
+    {
+        queue->loadSinger(2);
+        deliver(0);
+        QCOMPARE(queue->rowCount(), 2);
+        QVERIFY(library->refreshSong(1));
+
+        // Simulate cleanup committing on its connection before the GUI receives its refresh signal.
+        QVERIFY(database.transaction());
+        exec("DELETE FROM dbsongs WHERE songid = 2");
+        exec("DELETE FROM queuesongs WHERE qsongid = 21");
+        exec("UPDATE queuesongs SET position = 0 WHERE qsongid = 22");
+        QVERIFY(database.commit());
+
+        queue->songAddSlot(1, 2, -4);
+        QCOMPARE(value("SELECT position FROM queuesongs WHERE singer = 2 AND song = 1").toInt(), 1);
+        QCOMPARE(value("SELECT keychg FROM queuesongs WHERE singer = 2 AND song = 1").toInt(), -4);
+
+        queue->loadSinger(2);
+        deliver(1);
+        const int appendedId = value("SELECT qsongid FROM queuesongs WHERE singer = 2 AND song = 1").toInt();
+        QCOMPARE(queue->getPosition(22), 0);
+        QCOMPARE(queue->getPosition(appendedId), 1);
+        QCOMPARE(queue->getKey(appendedId), -4);
+    }
+
     void rotationPicksOneEarliestUnplayedSongAndKeepsCounts()
     {
         exec("CREATE INDEX idx_queue_singer_played_position ON queueSongs(singer, played, position)");

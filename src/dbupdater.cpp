@@ -421,14 +421,52 @@ bool DbUpdater::removeMissingFilesFromDatabase(const QList<MissingFile> &files, 
             return reportSqlError(query.lastError());
         removed |= query.numRowsAffected() > 0;
     }
-    if (removed && (!query.exec("DELETE FROM queueSongs WHERE song NOT IN (SELECT songid FROM dbSongs)") ||
-                    !query.exec("DELETE FROM regularSongs WHERE songid NOT IN (SELECT songid FROM dbSongs)")))
-        return reportSqlError(query.lastError());
+    if (removed && !removeOrphanedQueueAndRegularSongs())
+        return false;
     if (cancelled())
         return false;
     if (!m_db.commit())
         return reportSqlError(m_db.lastError());
     rollback.dismiss();
+    return true;
+}
+
+bool DbUpdater::removeOrphanedQueueAndRegularSongs()
+{
+    QSqlQuery query(m_db);
+    // Capture affected singers while the library deletion holds the write lock.
+    if (!query.exec("SELECT DISTINCT singer FROM queueSongs WHERE song NOT IN (SELECT songid FROM dbSongs)"))
+        return reportSqlError(query.lastError());
+    QList<QVariant> affectedSingers;
+    while (query.next())
+        affectedSingers.append(query.value(0));
+    if (query.lastError().isValid())
+        return reportSqlError(query.lastError());
+    query.finish();
+
+    if (!query.exec("DELETE FROM queueSongs WHERE song NOT IN (SELECT songid FROM dbSongs)") ||
+        !query.exec("DELETE FROM regularSongs WHERE songid NOT IN (SELECT songid FROM dbSongs)"))
+        return reportSqlError(query.lastError());
+
+    if (affectedSingers.isEmpty())
+        return true;
+    // Queue moves and direct appends use zero-based positions.
+    if (!query.prepare(R"SQL(
+        WITH remaining AS (
+            SELECT qsongid, ROW_NUMBER() OVER (ORDER BY position, qsongid) - 1 AS newPosition
+            FROM queueSongs WHERE singer IS :singer
+        )
+        UPDATE queueSongs SET position = remaining.newPosition FROM remaining
+        WHERE queueSongs.qsongid = remaining.qsongid AND queueSongs.position IS NOT remaining.newPosition
+    )SQL"))
+        return reportSqlError(query.lastError());
+    for (const auto &singer : affectedSingers) {
+        if (cancelled())
+            return false;
+        query.bindValue(":singer", singer);
+        if (!query.exec())
+            return reportSqlError(query.lastError());
+    }
     return true;
 }
 

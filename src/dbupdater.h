@@ -129,6 +129,7 @@ private:
     bool prepareImports(const QStringList &files, QList<ImportRecord> &imports);
     bool writeImports(const QList<ImportRecord> &imports, const QSet<QString> &moved);
     bool fixMissingFiles(QVector<DbSongRecord> &missing, const QList<ImportRecord> &imports, QSet<QString> &moved);
+    bool removeOrphanedQueueAndRegularSongs();
     bool reportSqlError(const QSqlError &error);
     bool cancelled() const { return m_cancelled && m_cancelled->load(); }
     bool progressDue();

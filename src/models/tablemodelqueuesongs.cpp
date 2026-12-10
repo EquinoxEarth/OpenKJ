@@ -225,13 +225,14 @@ int TableModelQueueSongs::add(const int songId) {
         return -1;
     okj::KaraokeSong ksong = m_karaokeSongsModel.getSong(songId);
     QSqlQuery query;
+    // Cleanup may have committed before the GUI reloads this queue.
     query.prepare("INSERT INTO queuesongs (singer,song,artist,title,discid,path,keychg,played,position) "
-                  "VALUES (:singerId,:songId,:songId,:songId,:songId,:songId,:key,:played,:position)");
+                  "VALUES (:singerId,:songId,:songId,:songId,:songId,:songId,:key,:played,"
+                  "(SELECT COALESCE(MAX(position), -1) + 1 FROM queuesongs WHERE singer = :singerId))");
     query.bindValue(":singerId", m_curSingerId);
     query.bindValue(":songId", songId);
     query.bindValue(":key", 0);
     query.bindValue(":played", false);
-    query.bindValue(":position", (int) m_songs.size());
     if (!query.exec()) {
         m_logger->error("{} Queue insertion failed: {}", m_loggingPrefix, query.lastError().text().toStdString());
         emit databaseWriteError(query.lastError().text());

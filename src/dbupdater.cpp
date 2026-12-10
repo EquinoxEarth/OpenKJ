@@ -185,14 +185,14 @@ bool DbUpdater::process(const QList<QString> &paths, ProcessingOptions options)
 
         if (run > 0) {
             if (diskEnumerator.IsValid && dbEnumerator.IsValid) {
-                comp_result = QString::compare(diskEnumerator.CurrentFile, dbEnumerator.CurrentRecord.path);
+                comp_result = diskEnumerator.CurrentFile.compare(dbEnumerator.currentPathUtf8);
             }
             else {
                 comp_result = (int)(dbEnumerator.IsValid) - (int)(diskEnumerator.IsValid);
             }
 
             if (comp_result < 0) {
-                newFilesOnDisk.append(diskEnumerator.CurrentFile);
+                newFilesOnDisk.append(QString::fromUtf8(diskEnumerator.CurrentFile));
             }
 
             if (comp_result > 0 && keepTrackOfMissing) {
@@ -202,7 +202,7 @@ bool DbUpdater::process(const QList<QString> &paths, ProcessingOptions options)
             if (comp_result == 0 && dbEnumerator.CurrentRecord.isDropped) {
                 // Add drag'n'dropped files to the list of new songs so they
                 // will be properly added (upserted) to the database.
-                newFilesOnDisk.append(diskEnumerator.CurrentFile);
+                newFilesOnDisk.append(QString::fromUtf8(diskEnumerator.CurrentFile));
             }
         }
 
@@ -443,10 +443,10 @@ bool DbUpdater::DiskEnumerator::findKaraokeFilesOnDisk() {
 
     emit m_parent.progressChanged(0, 0);
 
-    // cdg and zip files
-    QStringList karaoke_files;
+    // Sort UTF-8 paths in the same byte order as the SQLite BINARY path index.
+    QList<QByteArray> karaoke_files;
     // audio files to match with cdg files
-    QStringList audio_files;
+    QList<QByteArray> audio_files;
     karaoke_files.reserve(200000);
     audio_files.reserve(200000);
 
@@ -462,12 +462,12 @@ bool DbUpdater::DiskEnumerator::findKaraokeFilesOnDisk() {
                 const std::string ext = entry.suffix().toLower().toStdString();
 
                 if (std::binary_search(m_parent.karaoke_file_extensions.begin(), m_parent.karaoke_file_extensions.end(), ext)) {
-                    karaoke_files.append(entry.filePath());
+                    karaoke_files.append(entry.filePath().toUtf8());
                     foundInPath++;
                 }
                 else if (std::binary_search(m_parent.audio_file_extensions.begin(), m_parent.audio_file_extensions.end(), ext)) {
                     const QString filePath = entry.filePath();
-                    audio_files.append(filePath.left(filePath.lastIndexOf('.')));
+                    audio_files.append(filePath.left(filePath.lastIndexOf('.')).toUtf8());
                 }
             }
             if (m_parent.progressDue()) {
@@ -481,8 +481,8 @@ bool DbUpdater::DiskEnumerator::findKaraokeFilesOnDisk() {
 
     emit m_parent.stateChanged("Sorting...");
 
-    karaoke_files.sort();
-    audio_files.sort();
+    std::sort(karaoke_files.begin(), karaoke_files.end());
+    std::sort(audio_files.begin(), audio_files.end());
 
     emit m_parent.stateChanged("Done searching for files.");
 
@@ -496,17 +496,17 @@ void DbUpdater::DiskEnumerator::readNextDiskFile()
     bool invalid_file_found;
     do {
         m_i_kar++;
-        CurrentFile = m_i_kar < m_karaokeFilesOnDisk.size() ? m_karaokeFilesOnDisk.at(m_i_kar) : nullptr;
+        CurrentFile = m_i_kar < m_karaokeFilesOnDisk.size() ? m_karaokeFilesOnDisk.at(m_i_kar) : QByteArray();
 
-        if (CurrentFile != nullptr && CurrentFile.endsWith(".cdg", Qt::CaseInsensitive)) {
+        if (!CurrentFile.isNull() && QByteArrayView(CurrentFile).last(4).compare(".cdg", Qt::CaseInsensitive) == 0) {
 
             // File type is "cdg" and is only valid if there is an audio file with the same filename.
             // Look for an entry with the same filename in the list of audio files.
             invalid_file_found = true;
-            const QStringView disk_path_without_ext = QStringView(CurrentFile).left(CurrentFile.length() - 4);
+            const QByteArrayView disk_path_without_ext = QByteArrayView(CurrentFile).left(CurrentFile.length() - 4);
 
             while (m_i_aud < m_audioFilesOnDisk.size()) {
-                int comp_result_audio = disk_path_without_ext.compare(QStringView(m_audioFilesOnDisk.at(m_i_aud)));
+                int comp_result_audio = disk_path_without_ext.compare(m_audioFilesOnDisk.at(m_i_aud));
                 if (comp_result_audio == 0) {
                     // match found!
                     invalid_file_found = false;
@@ -527,14 +527,14 @@ void DbUpdater::DiskEnumerator::readNextDiskFile()
         }
 
     } while (invalid_file_found && !m_parent.cancelled());
-    IsValid = CurrentFile != nullptr;
+    IsValid = !CurrentFile.isNull();
 }
 
 bool DbUpdater::DbEnumerator::prepareQuery(bool limitToPaths)
 {
     m_dbSongs.setForwardOnly(true);
     if (!limitToPaths) {
-        m_dbSongs.prepare("SELECT songid, path, CASE discid WHEN '!!DROPPED!!' THEN 1 ELSE 0 END, moveFingerprint FROM dbsongs ORDER BY path");
+        m_dbSongs.prepare("SELECT songid, path, CASE discid WHEN '!!DROPPED!!' THEN 1 ELSE 0 END, moveFingerprint FROM dbsongs ORDER BY path COLLATE BINARY");
     }
     else {
         QStringList sql_path_filter;
@@ -542,11 +542,11 @@ bool DbUpdater::DbEnumerator::prepareQuery(bool limitToPaths)
             // Each normalized prefix ends in '/'. The half-open BINARY range
             // [prefix, prefix-with-final-slash-replaced-by-'0') matches exactly
             // its descendants, treats all filename characters literally, and
-            // can use idx_path. Case matches the scanner's QString comparison.
+            // can use idx_path.
             sql_path_filter.append(QString("(path COLLATE BINARY >= :pathstart%1 AND path COLLATE BINARY < :pathend%1)").arg(i));
         }
 
-        m_dbSongs.prepare("SELECT songid, path, CASE discid WHEN '!!DROPPED!!' THEN 1 ELSE 0 END, moveFingerprint FROM dbsongs WHERE " + sql_path_filter.join(" OR ") + " ORDER BY path");
+        m_dbSongs.prepare("SELECT songid, path, CASE discid WHEN '!!DROPPED!!' THEN 1 ELSE 0 END, moveFingerprint FROM dbsongs WHERE " + sql_path_filter.join(" OR ") + " ORDER BY path COLLATE BINARY");
         for(int i = 0; i < m_parent.m_paths.size(); i++) {
             const auto &prefix = m_parent.m_paths[i];
             m_dbSongs.bindValue(QString(":pathstart%1").arg(i), prefix);
@@ -570,6 +570,7 @@ void DbUpdater::DbEnumerator::readNextRecord()
             .path =      m_dbSongs.value(1).toString(),
             .fingerprint = m_dbSongs.value(3).toByteArray()
         };
+        currentPathUtf8 = CurrentRecord.path.toUtf8();
     } else if (m_dbSongs.lastError().isValid()) {
         m_parent.reportSqlError(m_dbSongs.lastError());
     }

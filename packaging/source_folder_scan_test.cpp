@@ -118,6 +118,40 @@ private slots:
         QVERIFY(regulars.next());
         QCOMPARE(regulars.value(0).toInt(), 2);
     }
+    void unchangedUnicodePathsPreserveEditedTitle()
+    {
+        const auto source = folder("unicode-rescan");
+        const auto microphone = source + QStringLiteral("/\U0001F3A4.mp4");
+        touch(microphone);
+        touch(source + QStringLiteral("/\uFF21.mp4"));
+        const auto scan = [&] {
+            return DbUpdater::scanAsync(database.databaseName(), {source},
+                DbUpdater::PrepareForRemovalOfMissing, std::make_shared<DbUpdater::ScanState>()).result();
+        };
+        const auto initial = scan();
+        QVERIFY2(initial.success, qPrintable(initial.errors.join("\n")));
+        QCOMPARE(ids().size(), 2);
+        QSqlQuery edit(database);
+        QVERIFY(edit.prepare("UPDATE dbsongs SET title = 'Edited by host' WHERE path = ?"));
+        edit.addBindValue(microphone);
+        QVERIFY(edit.exec());
+        QCOMPARE(edit.numRowsAffected(), 1);
+
+        // A no-op rescan must never attempt an insert, including an UPSERT.
+        exec("CREATE TRIGGER reject_reimport BEFORE INSERT ON dbsongs "
+             "BEGIN SELECT RAISE(ABORT, 'existing song classified as new'); END");
+        const auto rescan = scan();
+        QVERIFY2(rescan.success, qPrintable(rescan.errors.join("\n")));
+        QVERIFY(rescan.errors.isEmpty());
+        QVERIFY(rescan.missing.isEmpty());
+        QSqlQuery title(database);
+        QVERIFY(title.prepare("SELECT title FROM dbsongs WHERE path = ?"));
+        title.addBindValue(microphone);
+        QVERIFY(title.exec());
+        QVERIFY(title.next());
+        QCOMPARE(title.value(0).toString(), QStringLiteral("Edited by host"));
+    }
+
     void multipleSourcesAndWholeDatabaseLookup()
     {
         const auto first = folder("multiple_A");

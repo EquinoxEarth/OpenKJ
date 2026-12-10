@@ -80,14 +80,14 @@ private:
     {
     private:
         DbUpdater& m_parent;
-        QStringList m_karaokeFilesOnDisk;
-        QStringList m_audioFilesOnDisk;
+        QList<QByteArray> m_karaokeFilesOnDisk;
+        QList<QByteArray> m_audioFilesOnDisk;
         int m_i_kar{-1};
         int m_i_aud{0};
 
     public:
         bool IsValid{false};
-        QString CurrentFile;
+        QByteArray CurrentFile;
         explicit DiskEnumerator(DbUpdater& parent) : m_parent(parent) { reset(); }
         bool findKaraokeFilesOnDisk();
         void readNextDiskFile();
@@ -103,6 +103,7 @@ private:
     public:
         bool IsValid = false;
         DbSongRecord CurrentRecord;
+        QByteArray currentPathUtf8;
         explicit DbEnumerator(DbUpdater& parent) : m_parent(parent), m_dbSongs(parent.m_db) {}
         bool prepareQuery(bool limitToPaths);
         void readNextRecord();

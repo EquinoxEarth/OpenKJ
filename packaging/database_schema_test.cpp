@@ -199,6 +199,7 @@ private slots:
     void upgradesVersion109WithHistoryPreserved()
     {
         migrate();
+        exec("DROP INDEX idx_historySongs_path_singer");
         exec("DROP TABLE regularVenueSingers");
         exec("DROP TABLE regularVenues");
         exec("PRAGMA user_version = 109");
@@ -211,6 +212,8 @@ private slots:
         QCOMPARE(value("SELECT name FROM historySingers WHERE id = 42").toString(), QString("Existing Singer"));
         QCOMPARE(value("SELECT keychange FROM historySongs WHERE historySinger = 42").toInt(), -4);
         QCOMPARE(value("SELECT plays FROM historySongs WHERE historySinger = 42").toInt(), 12);
+        QCOMPARE(value("SELECT COUNT(*) FROM pragma_index_info('idx_historySongs_path_singer') "
+                       "WHERE (seqno = 0 AND name = 'filepath') OR (seqno = 1 AND name = 'historySinger')").toInt(), 2);
         QCOMPARE(value("SELECT COUNT(*) FROM regularVenues").toInt(), 0);
         QCOMPARE(value("SELECT COUNT(*) FROM regularVenueSingers").toInt(), 0);
         QCOMPARE(value("SELECT COUNT(*) FROM pragma_index_info('idx_regularVenueSingers_singer') "

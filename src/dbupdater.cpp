@@ -623,8 +623,27 @@ bool DbUpdater::fixMissingFiles(QVector<DbSongRecord> &missing, const QList<Impo
                        "WHERE songid = :id AND path = :oldpath AND moveFingerprint = :fingerprint"))
         return reportSqlError(query.lastError());
 
+    QSqlQuery relinkHistory(m_db), remainingHistory(m_db);
+    // A singer can have distinct saved keys and counts at both paths. Leave
+    // both rows intact in that case. Playback updates history per singer/path.
+    if (!relinkHistory.prepare(R"SQL(
+        UPDATE historySongs SET filepath = :newpath
+        WHERE id IN (
+            SELECT source.id FROM historySongs AS source
+            WHERE source.filepath = :oldpath
+              AND NOT EXISTS (
+                  SELECT 1 FROM historySongs AS destination
+                  WHERE destination.filepath = :newpath AND destination.historySinger = source.historySinger
+              )
+        )
+    )SQL"))
+        return reportSqlError(relinkHistory.lastError());
+    if (!remainingHistory.prepare("SELECT 1 FROM historySongs WHERE filepath = :oldpath LIMIT 1"))
+        return reportSqlError(remainingHistory.lastError());
+
     QList<DbSongRecord> unmatched;
     int uncertain = 0;
+    int historyConflicts = 0;
     for (const auto &file : missing) {
         if (cancelled())
             return false;
@@ -646,6 +665,20 @@ bool DbUpdater::fixMissingFiles(QVector<DbSongRecord> &missing, const QList<Impo
                 if (!query.exec())
                     return reportSqlError(query.lastError());
                 if (query.numRowsAffected() == 1) {
+                    relinkHistory.bindValue(":newpath", entry->path);
+                    relinkHistory.bindValue(":oldpath", file.path);
+                    if (!relinkHistory.exec())
+                        return reportSqlError(relinkHistory.lastError());
+                    remainingHistory.bindValue(":oldpath", file.path);
+                    if (!remainingHistory.exec())
+                        return reportSqlError(remainingHistory.lastError());
+                    const bool hasConflict = remainingHistory.next();
+                    if (remainingHistory.lastError().isValid())
+                        return reportSqlError(remainingHistory.lastError());
+                    remainingHistory.finish();
+                    if (hasConflict && ++historyConflicts <= 20)
+                        m_errors.append(tr("Some singer history still points to %1 because the same singer already has history at %2.")
+                                            .arg(file.path, entry->path));
                     moved.insert(entry->path);
                     continue;
                 }
@@ -657,6 +690,8 @@ bool DbUpdater::fixMissingFiles(QVector<DbSongRecord> &missing, const QList<Impo
     }
     if (uncertain > 20)
         m_errors.append(tr("%1 more possible moves could not be verified.").arg(uncertain - 20));
+    if (historyConflicts > 20)
+        m_errors.append(tr("%1 more moved files had singer history at both paths.").arg(historyConflicts - 20));
     missing = std::move(unmatched);
     return true;
 }

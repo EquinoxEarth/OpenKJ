@@ -145,6 +145,7 @@ private:
     DurationScanState m_durationScanState{DurationScanState::Idle};
     qint64 m_durationProcessed{0}, m_durationTotal{0}, m_durationUpdated{0}, m_durationMissing{0}, m_durationFailed{0};
     bool m_libraryLoadFailed{false};
+    bool m_historyRefreshPending{false};
     QString m_durationScanError;
     QThreadPool m_normalizationPool;
     std::shared_ptr<okj::LibraryNormalizationControl> m_libraryNormalizationControl;

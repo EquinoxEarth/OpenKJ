@@ -525,11 +525,17 @@ MainWindow::MainWindow(const QSqlDatabase &database, QWidget *parent) :
             ui->labelLibraryLoading->setText(tr("Could not load song library. See the log for details."));
         if (success) {
             m_libraryTab->invalidate();
-            const int rows = m_historySongsModel.rowCount({});
-            if (rows > 0)
-                emit m_historySongsModel.dataChanged(m_historySongsModel.index(0, 0),
-                    m_historySongsModel.index(rows - 1, m_historySongsModel.columnCount({}) - 1),
-                    {Qt::ForegroundRole, Qt::ToolTipRole});
+            if (m_historyRefreshPending) {
+                // The path lookup must see the new library before History exposes the relink.
+                m_historyRefreshPending = false;
+                m_historySongsModel.refresh();
+            } else {
+                const int rows = m_historySongsModel.rowCount({});
+                if (rows > 0)
+                    emit m_historySongsModel.dataChanged(m_historySongsModel.index(0, 0),
+                        m_historySongsModel.index(rows - 1, m_historySongsModel.columnCount({}) - 1),
+                        {Qt::ForegroundRole, Qt::ToolTipRole});
+            }
             restartLazyDurationScan();
         }
     });
@@ -810,7 +816,10 @@ void MainWindow::setupConnections() {
     connect(ui->comboBoxHistoryDblClick, QOverload<int>::of(&QComboBox::currentIndexChanged), &m_settings,
             &Settings::setHistoryDblClickAction);
     connect(&m_rotModel, &TableModelRotation::songDroppedOnSinger, this, &MainWindow::songDroppedOnSinger);
-    connect(dbDialog.get(), &DlgDatabase::databaseUpdateComplete, this, &MainWindow::databaseUpdated);
+    connect(dbDialog.get(), &DlgDatabase::databaseUpdateComplete, this, [this] {
+        m_historyRefreshPending = true;
+        databaseUpdated();
+    });
     connect(dbDialog.get(), &DlgDatabase::songChanged, this, [this](int id) {
         refreshLibrarySong(id);
         m_libraryTab->invalidate();

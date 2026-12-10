@@ -194,6 +194,10 @@ QString okj::openAndMigrateDatabase(QSqlDatabase &database, const QString &path)
         return QStringLiteral("The database schema is incomplete. %1").arg(query.lastError().text());
     query.finish();
 
+    if (!query.exec("CREATE INDEX IF NOT EXISTS idx_historySongs_path_singer "
+                    "ON historySongs(filepath, historySinger)"))
+        return query.lastError().text();
+
     const auto analyticsError = analytics::ensureSchema(database);
     if (!analyticsError.isEmpty())
         return analyticsError;

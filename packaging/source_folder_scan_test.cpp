@@ -51,6 +51,19 @@ class SourceFolderScanTest : public QObject
         if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) throw std::runtime_error("Cannot create fixture song");
     }
 
+    void historySong(int id, int singer, const QString &path, int key, int plays)
+    {
+        QSqlQuery query(database);
+        query.prepare("INSERT INTO historySongs (id, historySinger, filepath, keychange, plays) VALUES (?, ?, ?, ?, ?)");
+        query.addBindValue(id);
+        query.addBindValue(singer);
+        query.addBindValue(path);
+        query.addBindValue(key);
+        query.addBindValue(plays);
+        if (!query.exec())
+            throw std::runtime_error(query.lastError().text().toStdString());
+    }
+
 private slots:
     void initTestCase()
     {
@@ -64,11 +77,14 @@ private slots:
         database.setDatabaseName(temporary.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".sqlite"));
         QVERIFY(database.open());
         exec("CREATE TABLE dbsongs (songid INTEGER PRIMARY KEY, path TEXT UNIQUE, discid TEXT, artist TEXT, "
-             "title TEXT, filename TEXT, duration INTEGER, searchstring TEXT, moveFingerprint BLOB)");
+             "title TEXT, filename TEXT, duration INTEGER, searchstring TEXT, moveFingerprint BLOB, plays INT DEFAULT 0)");
         exec("CREATE TABLE sourcedirs (path TEXT UNIQUE, pattern INT, custompattern INT)");
         exec("CREATE TABLE custompatterns (patternid INTEGER PRIMARY KEY, name TEXT, artistregex TEXT, "
              "artistcapturegrp INT, titleregex TEXT, titlecapturegrp INT, discidregex TEXT, discidcapturegrp INT)");
         exec("CREATE INDEX idx_path ON dbsongs(path)");
+        exec("CREATE TABLE historySongs (id INTEGER PRIMARY KEY, historySinger INT NOT NULL, filepath TEXT NOT NULL, "
+             "artist TEXT, title TEXT, songid TEXT, keychange INT DEFAULT 0, plays INT DEFAULT 0, lastplay TIMESTAMP)");
+        exec("CREATE INDEX idx_historySongs_path_singer ON historySongs(filepath, historySinger)");
         exec("CREATE TABLE queuesongs (song INT)");
         exec("CREATE TABLE regularsongs (songid INT)");
     }
@@ -180,6 +196,68 @@ private slots:
         updater.removeMissingFilesFromDatabase();
         QCOMPARE(ids(), QList<int>({3, 4, 5}));
     }
+    void verifiedMoveRelinksSingerHistory_data()
+    {
+        QTest::addColumn<bool>("sameSingerDestination");
+        QTest::newRow("uncontested") << false;
+        QTest::newRow("same-singer-destination") << true;
+    }
+
+    void verifiedMoveRelinksSingerHistory()
+    {
+        QFETCH(bool, sameSingerDestination);
+        const auto source = folder("history-move-" + QString::fromUtf8(QTest::currentDataTag()));
+        const auto oldPath = source + "/old/Artist - Moved.mp4";
+        QVERIFY(QDir().mkpath(QFileInfo(oldPath).absolutePath()));
+        const auto newPath = source + "/Artist - Moved.mp4";
+        touch(oldPath);
+        DbUpdater updater;
+        QVERIFY(updater.addFilesToDatabase({oldPath}));
+        exec("UPDATE dbsongs SET songid = 7, plays = 12");
+        exec("INSERT INTO queuesongs VALUES (7)");
+        historySong(1, 10, oldPath, -3, 4);
+        historySong(2, 20, oldPath, 2, 5);
+        historySong(3, 30, newPath, 5, 6);
+        if (sameSingerDestination)
+            historySong(4, 10, newPath, 1, 8);
+
+        QVERIFY(QFile::rename(oldPath, newPath));
+        const auto result = DbUpdater::scanAsync(database.databaseName(), {source},
+            DbUpdater::FixMovedFiles | DbUpdater::PrepareForRemovalOfMissing,
+            std::make_shared<DbUpdater::ScanState>()).result();
+        QVERIFY2(result.success, qPrintable(result.errors.join("\n")));
+        QVERIFY(result.missing.isEmpty());
+
+        // History-to-Queue resolves the history path to the library's numeric song ID.
+        QSqlQuery query(database);
+        QVERIFY(query.exec("SELECT h.historySinger, h.filepath, h.keychange, h.plays, d.songid "
+                           "FROM historySongs h LEFT JOIN dbsongs d ON d.path = h.filepath ORDER BY h.id"));
+        const auto verifyHistory = [&](int singer, const QString &path, int key, int plays, bool resolves) {
+            QVERIFY(query.next());
+            QCOMPARE(query.value(0).toInt(), singer);
+            QCOMPARE(query.value(1).toString(), path);
+            QCOMPARE(query.value(2).toInt(), key);
+            QCOMPARE(query.value(3).toInt(), plays);
+            if (resolves)
+                QCOMPARE(query.value(4).toInt(), 7);
+            else
+                QVERIFY(query.value(4).isNull());
+        };
+        verifyHistory(10, sameSingerDestination ? oldPath : newPath, -3, 4, !sameSingerDestination);
+        verifyHistory(20, newPath, 2, 5, true);
+        verifyHistory(30, newPath, 5, 6, true);
+        if (sameSingerDestination)
+            verifyHistory(10, newPath, 1, 8, true);
+        QVERIFY(!query.next());
+        QCOMPARE(result.errors.size(), sameSingerDestination ? 1 : 0);
+
+        QVERIFY(query.exec("SELECT d.path, d.plays FROM queuesongs q JOIN dbsongs d ON d.songid = q.song"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toString(), newPath);
+        QCOMPARE(query.value(1).toInt(), 12);
+        QCOMPARE(ids(), QList<int>{7});
+    }
+
     void refusesUnverifiedMoves()
     {
         const auto source = folder("new-source");
@@ -191,6 +269,8 @@ private slots:
             touch(original + "/" + name);
             QVERIFY(updater.addFilesToDatabase({original + "/" + name}));
         }
+        const auto different = original + "/different.mp4";
+        historySong(1, 10, different, -2, 8);
         const auto offline = folder("old-source/offline") + "/offline.mp4";
         QVERIFY(QFile::rename(original + "/offline.mp4", offline));
         QSqlQuery query(database);
@@ -212,6 +292,9 @@ private slots:
             QCOMPARE(query.value(0).toString(), name == "offline.mp4" ? offline : original + "/" + name);
         }
         QCOMPARE(ids().size(), 9);
+        QVERIFY(query.exec("SELECT filepath FROM historySongs WHERE id = 1"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toString(), different);
     }
 
     void unavailableSourcesCannotSupplyRemovalCandidates()
@@ -305,18 +388,29 @@ private slots:
         DbUpdater updater;
         QVERIFY(updater.addFilesToDatabase({oldPath}));
         exec("UPDATE dbsongs SET songid = 9");
+        historySong(1, 10, oldPath, -2, 8);
         QVERIFY(QFile::rename(oldPath, moved));
         touch(source + "/Artist - New.mp4");
         touch(source + "/Artist - Z rejected.mp4");
         exec("CREATE TRIGGER reject_import BEFORE INSERT ON dbsongs "
-             "WHEN NEW.path LIKE '%rejected.mp4' BEGIN SELECT RAISE(ABORT, 'rejected by test'); END");
+             "WHEN NEW.path LIKE '%rejected.mp4' BEGIN "
+             "SELECT CASE WHEN (SELECT filepath FROM historySongs WHERE id = 1) "
+             "  = (SELECT path FROM dbsongs WHERE songid = 9) "
+             "  AND (SELECT path FROM dbsongs WHERE songid = 9) NOT LIKE '%/old/%' "
+             "THEN RAISE(ABORT, 'rejected after history relink') "
+             "ELSE RAISE(ABORT, 'expected history to relink before imports') END; END");
         QVERIFY(!updater.process({source}, DbUpdater::FixMovedFiles | DbUpdater::PrepareForRemovalOfMissing));
-        QVERIFY(updater.getErrors().join(" ").contains("rejected by test"));
+        QVERIFY(updater.getErrors().join(" ").contains("rejected after history relink"));
         QCOMPARE(updater.missingFilesCount(), 0);
         QCOMPARE(ids(), QList<int>{9});
         QSqlQuery query("SELECT path FROM dbsongs WHERE songid = 9", database);
         QVERIFY(query.next());
         QCOMPARE(query.value(0).toString(), oldPath);
+        QVERIFY(query.exec("SELECT filepath, keychange, plays FROM historySongs WHERE id = 1"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toString(), oldPath);
+        QCOMPARE(query.value(1).toInt(), -2);
+        QCOMPARE(query.value(2).toInt(), 8);
     }
 
     void rechecksFilesAndDatabaseBeforeConfirmedRemoval()

@@ -134,6 +134,8 @@ RotationDisplay::RotationDisplay(TableModelRotation &rotation, QWidget *parent)
             setFullscreen(false);
     });
     connect(&rotation, &TableModelRotation::rotationModified, this, &RotationDisplay::refresh, Qt::QueuedConnection);
+    connect(&rotation, &TableModelRotation::nightEstimatesChanged, this, &RotationDisplay::refreshSingers,
+            Qt::QueuedConnection);
     m_tickerAnimation.setObjectName("rotationTickerAnimation");
     m_tickerAnimation.setStartValue(0.0);
     m_tickerAnimation.setEndValue(1.0);
@@ -207,21 +209,37 @@ void RotationDisplay::setCurrentSinger(const QString &name, bool singing)
 
 void RotationDisplay::refresh()
 {
-    const int limit = m_ticker ? std::numeric_limits<int>::max() : m_settings.rotationDisplaySingerCount();
-    auto names = m_rotation.upcomingSingerNames(limit, m_settings.rotationDisplayShowEmptySingers());
-    for (auto &name : names)
-        name = displayName(name);
-    if (m_names != names) {
-        m_names = std::move(names);
-        rebuildTickerCards();
-    }
-    const auto upcoming = m_names.isEmpty() ? tr("Waiting for singers") : tr("Up next: %1").arg(m_names.join(", "));
-    const auto current = currentSingerName();
-    setAccessibleDescription(current.isEmpty() ? upcoming
-        : tr("Now singing: %1. %2").arg(current, upcoming));
+    refreshSingers();
     if (!m_summary->isHidden())
         updateSummary(m_rotation.rotationDuration());
     update();
+}
+
+void RotationDisplay::refreshSingers()
+{
+    const int limit = m_ticker ? std::numeric_limits<int>::max() : m_settings.rotationDisplaySingerCount();
+    const bool includeEmpty = m_settings.rotationDisplayShowEmptySingers();
+    const bool filterByEndTime = m_rotation.nightEndTime().isValid();
+    auto names = m_rotation.upcomingSingerNames(limit, includeEmpty, filterByEndTime);
+    for (auto &name : names)
+        name = displayName(name);
+    const auto emptyMessage = filterByEndTime && names.isEmpty() &&
+        !m_rotation.upcomingSingerNames(1, includeEmpty).isEmpty()
+        ? tr("No singers before the end time") : tr("Waiting for singers");
+    const bool listChanged = m_names != names || m_emptySingerMessage != emptyMessage;
+    if (listChanged) {
+        m_names = std::move(names);
+        m_emptySingerMessage = emptyMessage;
+        rebuildTickerCards();
+    }
+    const auto upcoming = m_names.isEmpty() ? m_emptySingerMessage : tr("Up next: %1").arg(m_names.join(", "));
+    const auto current = currentSingerName();
+    const auto description = current.isEmpty() ? upcoming : tr("Now singing: %1. %2").arg(current, upcoming);
+    const bool descriptionChanged = accessibleDescription() != description;
+    if (descriptionChanged)
+        setAccessibleDescription(description);
+    if (listChanged || descriptionChanged)
+        update();
 }
 
 void RotationDisplay::updateSummary(int durationSeconds)
@@ -624,7 +642,7 @@ void RotationDisplay::paintTickerCards(QPainter &painter, const QRectF &area) co
         waitingFont.setPixelSize(qMin(maxFontPixels(), qMax(12, qRound(area.height() * 0.35))));
         painter.setFont(waitingFont);
         painter.setPen(m_textColor);
-        painter.drawText(area, Qt::AlignCenter, tr("Waiting for singers"));
+        painter.drawText(area, Qt::AlignCenter | Qt::TextWordWrap, m_emptySingerMessage);
         return;
     }
     const qreal height = area.height();
@@ -861,7 +879,7 @@ void RotationDisplay::paintEvent(QPaintEvent *event)
         displayFont.setPixelSize(qMin(maxPixels, qMax(12, qRound(content.width() / 24))));
         painter.setFont(displayFont);
         painter.setPen(m_textColor);
-        painter.drawText(content, Qt::AlignCenter | Qt::TextWordWrap, tr("Waiting for singers"));
+        painter.drawText(content, Qt::AlignCenter | Qt::TextWordWrap, m_emptySingerMessage);
         return;
     }
     constexpr qreal maxRowHeight = 96.0;

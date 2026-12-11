@@ -528,9 +528,7 @@ int TableModelRotation::estimatedTurnSeconds(const okj::RotationSinger &singer) 
 void TableModelRotation::invalidateWaitEstimates()
 {
     m_nightEstimatesDirty = true;
-    if (!m_singers.empty())
-        emit dataChanged(index(0, COL_ID), index(rowCount({}) - 1, COL_COUNT - 1),
-                         {Qt::ToolTipRole, Qt::AccessibleTextRole, LikelyPastEndTimeRole});
+    notifyNightEstimatesChanged();
 }
 
 void TableModelRotation::setNightEndTime(const QDateTime &endTime)
@@ -575,10 +573,7 @@ void TableModelRotation::rebuildNightEstimates() const
     const bool includeEmpty = !m_settings.estimationSkipEmptySingers();
     for (const int row : upcomingSingerPositions(int(m_singers.size()), includeEmpty)) {
         const auto &singer = m_singers[row];
-        // The singer on stage already has their turn. Their future queued song
-        // belongs at the end of this order, so it cannot delay anybody else.
-        if (m_playbackActive && singer.id == m_currentSingerId)
-            continue;
+        // The current singer's queued turn comes last in upcomingSingerPositions().
         m_nextTurnWaitSeconds.insert(singer.id, wait);
         wait += estimatedTurnSeconds(singer);
     }
@@ -586,6 +581,11 @@ void TableModelRotation::rebuildNightEstimates() const
 }
 
 bool TableModelRotation::singerLikelyPastEndTime(int singerId, const QDateTime &now) const
+{
+    return !(m_playbackActive && singerId == m_currentSingerId) && nextTurnStartsAtOrAfterEndTime(singerId, now);
+}
+
+bool TableModelRotation::nextTurnStartsAtOrAfterEndTime(int singerId, const QDateTime &now) const
 {
     if (!m_nightEndTime.isValid() || !now.isValid())
         return false;
@@ -599,11 +599,12 @@ void TableModelRotation::notifyNightEstimatesChanged()
     if (!m_singers.empty())
         emit dataChanged(index(0, COL_ID), index(rowCount({}) - 1, COL_COUNT - 1),
                          {LikelyPastEndTimeRole, Qt::ToolTipRole, Qt::AccessibleTextRole});
+    emit nightEstimatesChanged();
 }
 
 QString TableModelRotation::nightEstimateDescription(int singerId, const QDateTime &now) const
 {
-    if (!m_nightEndTime.isValid())
+    if (!m_nightEndTime.isValid() || (m_playbackActive && singerId == m_currentSingerId))
         return {};
     rebuildNightEstimates();
     const auto turn = m_nextTurnWaitSeconds.constFind(singerId);
@@ -1001,11 +1002,21 @@ int TableModelRotation::resumeAfterSingerId(bool upNext) const
     return nextId;
 }
 
-QStringList TableModelRotation::upcomingSingerNames(int limit, bool includeEmpty) const
+QStringList TableModelRotation::upcomingSingerNames(int limit, bool includeEmpty, bool hidePastEndTime) const
 {
     QStringList names;
-    for (const int row : upcomingSingerPositions(limit, includeEmpty))
-        names.append(m_singers[row].name);
+    if (limit <= 0)
+        return names;
+    const auto now = hidePastEndTime && m_nightEndTime.isValid() ? QDateTime::currentDateTime() : QDateTime{};
+    const int candidateLimit = now.isValid() ? int(m_singers.size()) : limit;
+    for (const int row : upcomingSingerPositions(candidateLimit, includeEmpty)) {
+        const auto &singer = m_singers[row];
+        if (now.isValid() && nextTurnStartsAtOrAfterEndTime(singer.id, now))
+            continue;
+        names.append(singer.name);
+        if (names.size() == limit)
+            break;
+    }
     return names;
 }
 

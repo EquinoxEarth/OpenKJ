@@ -57,6 +57,7 @@ private:
     TableModelRotation &m_rotation;
     Settings m_settings;
     QStringList m_names;
+    QString m_emptySingerMessage;
     QString m_currentSinger;
     QColor m_textColor;
     int m_rowAlpha{0};
@@ -112,6 +113,7 @@ private:
     void rememberWindowedGeometry();
     void saveWindowedGeometry();
     void updateContentGeometry();
+    void refreshSingers();
     void updateBackgroundPlayback();
     void setBackgroundVideoSource(const QUrl &source, QByteArray data = {});
     void prepareBackgroundFrame();

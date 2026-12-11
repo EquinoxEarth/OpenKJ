@@ -91,7 +91,7 @@ public:
     [[nodiscard]] QStringList singers() const;
     [[nodiscard]] okj::RotationSinger nextSinger() const;
     [[nodiscard]] int resumeAfterSingerId(bool upNext = false) const;
-    [[nodiscard]] QStringList upcomingSingerNames(int limit, bool includeEmpty) const;
+    [[nodiscard]] QStringList upcomingSingerNames(int limit, bool includeEmpty, bool hidePastEndTime = false) const;
     [[nodiscard]] int singerTurnDistance(int singerId) const;
     void loadData();
     void commitChanges();
@@ -129,6 +129,7 @@ private:
     mutable QHash<int, qint64> m_nextTurnWaitSeconds;
     void rebuildNightEstimates() const;
     void notifyNightEstimatesChanged();
+    [[nodiscard]] bool nextTurnStartsAtOrAfterEndTime(int singerId, const QDateTime &now) const;
     [[nodiscard]] QString nightEstimateDescription(int singerId, const QDateTime &now) const;
     // Expected state after previously issued writes; refreshed by a database load.
     QList<okj::RotationSinger> m_expectedState;
@@ -156,6 +157,7 @@ public slots:
 signals:
     void songDroppedOnSinger(int singerId, int songId, int dropRow);
     void rotationModified();
+    void nightEstimatesChanged();
     void singersMoved(int startRow, int startCol, int endRow, int endCol);
     void newSingerAdded(int position);
 

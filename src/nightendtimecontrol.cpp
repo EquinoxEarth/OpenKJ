@@ -62,7 +62,8 @@ NightEndTimeControl::NightEndTimeControl(const QDateTime &endTime, QWidget *pare
     m_endTime->setEnabled(endTime.isValid());
     m_setTime->setEnabled(endTime.isValid());
 
-    const auto help = tr("Dim singers whose next turn is estimated to start at or after this time. "
+    const auto help = tr("Dim singers in Rotation and hide them from Up Next on the Rotation Display "
+                         "if their next turn is estimated to start at or after this time. "
                          "Estimates use song lengths and the padding in Settings > Rotation. "
                          "Uses the next occurrence of the selected time, including after midnight. "
                          "This end time clears when OpenKJ closes.");

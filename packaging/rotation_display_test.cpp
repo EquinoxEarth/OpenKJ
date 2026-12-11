@@ -785,6 +785,68 @@ private slots:
         QCOMPARE(model.upcomingSingerNames(5, false), QStringList({"Alex"}));
     }
 
+    void displayFiltersUpcomingTurnsAtTheEndTime_data()
+    {
+        QTest::addColumn<bool>("ticker");
+        QTest::newRow("vertical-list") << false;
+        QTest::newRow("horizontal-ticker") << true;
+    }
+
+    void displayFiltersUpcomingTurnsAtTheEndTime()
+    {
+        QFETCH(bool, ticker);
+        Settings settings;
+        settings.setRotationDisplayTicker(ticker);
+        settings.setRotationDisplaySingerCount(3);
+
+        auto records = timedSingers();
+        TableModelRotation model;
+        model.onRotationLoaded(records);
+        const auto cutoff = QDateTime::currentDateTime().addSecs(180);
+        RotationDisplay display(model);
+        const QStringList unfiltered = ticker ? QStringList{"A", "B", "C", "D"} : QStringList{"A", "B", "C"};
+        QCOMPARE(display.singerNames(), unfiltered);
+
+        model.setNightEndTime(cutoff);
+        QTRY_COMPARE(display.singerNames(), (QStringList{"A", "B"}));
+
+        model.setCurrentSinger(11);
+        model.setCurRemainSecs(30);
+        model.setPlaybackActive(true);
+        display.setCurrentSinger("B", true);
+        QTRY_COMPARE(display.singerNames(), (QStringList{"C", "D"}));
+        QCOMPARE(display.currentSingerName(), QString("B"));
+        QVERIFY(!model.singerLikelyPastEndTime(11));
+
+        model.setCurRemainSecs(80);
+        QTRY_COMPARE(display.singerNames(), QStringList{"C"});
+        records[2].cachedNextSongDurationMs = 30000;
+        model.onRotationLoaded(records);
+        QTRY_COMPARE(display.singerNames(), (QStringList{"C", "D"}));
+
+        model.setNightEndTime(QDateTime::currentDateTime().addSecs(-1));
+        QTRY_VERIFY(display.singerNames().isEmpty());
+        QCOMPARE(display.accessibleDescription(), QString("Now singing: B. No singers before the end time"));
+        QCOMPARE(model.nextSinger().name, QString("C"));
+
+        model.setNightEndTime({});
+        const QStringList fullOrder = ticker ? QStringList{"C", "D", "A", "B"} : QStringList{"C", "D", "A"};
+        QTRY_COMPARE(display.singerNames(), fullOrder);
+        model.setNightEndTime(cutoff);
+        QTRY_COMPARE(display.singerNames(), (QStringList{"C", "D"}));
+    }
+
+    void displayFilterRefreshesWhenTheCutoffPasses()
+    {
+        TableModelRotation model;
+        model.onRotationLoaded({timedSingers().first()});
+        model.setNightEndTime(QDateTime::currentDateTime().addMSecs(1100));
+        RotationDisplay display(model);
+        QCOMPARE(display.singerNames(), QStringList{"A"});
+        QTRY_VERIFY(display.singerNames().isEmpty());
+        QCOMPARE(display.accessibleDescription(), QString("No singers before the end time"));
+    }
+
     void venueTagsStaySeparateFromRotationIdentityAndAudienceNames()
     {
         auto database = QSqlDatabase::addDatabase("QSQLITE");

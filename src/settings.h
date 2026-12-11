@@ -161,10 +161,14 @@ public:
     void setRotationDisplayBackgroundImage(const QString &path);
     [[nodiscard]] int rotationDisplayBackgroundDimming() const;
     void setRotationDisplayBackgroundDimming(int percent);
-    [[nodiscard]] QString rotationDisplayIdleImage() const;
     [[nodiscard]] int rotationDisplayRowOpacity() const;
     void setRotationDisplayRowOpacity(int percent);
+    [[nodiscard]] QString rotationDisplayIdleImage() const;
     void setRotationDisplayIdleImage(const QString &path);
+    [[nodiscard]] int rotationDisplayIdleLogoSize() const;
+    void setRotationDisplayIdleLogoSize(int percent);
+    [[nodiscard]] bool rotationDisplayIdleLogoShadow() const;
+    void setRotationDisplayIdleLogoShadow(bool enabled);
     void saveWindowState(QWidget *window);
     void restoreWindowState(QWidget *window);
     void saveColumnWidths(QTreeView *treeView);

@@ -661,6 +661,27 @@ void Settings::setRotationDisplayIdleImage(const QString &path)
         settings->setValue("rotationDisplay/idleImage", path);
 }
 
+int Settings::rotationDisplayIdleLogoSize() const
+{
+    // Existing idle images are fitted to the whole lyrics/video pane.
+    return qBound(10, settings->value("rotationDisplay/idleLogoSize", 100).toInt(), 100);
+}
+
+void Settings::setRotationDisplayIdleLogoSize(int percent)
+{
+    settings->setValue("rotationDisplay/idleLogoSize", qBound(10, percent, 100));
+}
+
+bool Settings::rotationDisplayIdleLogoShadow() const
+{
+    return settings->value("rotationDisplay/idleLogoShadow", false).toBool();
+}
+
+void Settings::setRotationDisplayIdleLogoShadow(bool enabled)
+{
+    settings->setValue("rotationDisplay/idleLogoShadow", enabled);
+}
+
 void Settings::saveWindowState(QWidget *window)
 {
     settings->beginGroup(window->objectName());

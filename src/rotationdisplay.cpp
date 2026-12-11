@@ -266,10 +266,13 @@ void RotationDisplay::applySettings()
         }
         updateBackgroundPlayback();
     }
-    m_videoDisplay->setTransparentIdleBackground(m_ticker || !m_backgroundImage.isNull());
     QImageReader idleImage(m_settings.rotationDisplayIdleImage());
     idleImage.setAutoTransform(true);
-    m_videoDisplay->setIdleImage(idleImage.fileName().isEmpty() ? QPixmap{} : QPixmap::fromImage(idleImage.read()));
+    const auto idleLogo = idleImage.fileName().isEmpty() ? QPixmap{} : QPixmap::fromImage(idleImage.read());
+    m_videoDisplay->setTransparentIdleBackground(m_ticker || !m_backgroundImage.isNull() || !idleLogo.isNull());
+    m_videoDisplay->setIdleLogo(idleLogo);
+    m_videoDisplay->setIdleLogoAppearance(m_settings.rotationDisplayIdleLogoSize(),
+                                         m_settings.rotationDisplayIdleLogoShadow());
     m_showHeading = m_settings.rotationDisplayShowHeading();
     m_hideNameNotes = m_settings.rotationDisplayHideNameNotes();
     m_videoDisplay->setVisible(m_settings.rotationDisplayVideoEnabled());

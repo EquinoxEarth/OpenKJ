@@ -637,12 +637,49 @@ void DlgSettings::setupRotationDisplayPage()
             showImagePath({});
             emit rotationDisplaySettingsChanged();
         });
+        return imagePath;
     };
     addImage(tr("Background image or video"), &Settings::rotationDisplayBackgroundImage,
              &Settings::setRotationDisplayBackgroundImage, true);
     addPercentage(tr("Background dimming"), m_settings.rotationDisplayBackgroundDimming(),
                   &Settings::setRotationDisplayBackgroundDimming);
-    addImage(tr("Idle image (lyrics/video pane)"), &Settings::rotationDisplayIdleImage, &Settings::setRotationDisplayIdleImage);
+    auto *idleImagePath = addImage(tr("Idle image (lyrics/video pane)"), &Settings::rotationDisplayIdleImage,
+                                  &Settings::setRotationDisplayIdleImage);
+    auto *logoSize = new QSpinBox(appearance);
+    logoSize->setObjectName("spinBoxRotationDisplayIdleLogoSize");
+    logoSize->setRange(10, 100);
+    logoSize->setSingleStep(5);
+    logoSize->setKeyboardTracking(false);
+    logoSize->setSuffix(tr("%"));
+    logoSize->setToolTip(tr("Maximum width and height as a percentage of the lyrics/video pane."));
+    logoSize->setValue(m_settings.rotationDisplayIdleLogoSize());
+    auto *logoShadow = new QCheckBox(tr("Drop shadow"), appearance);
+    logoShadow->setObjectName("checkBoxRotationDisplayIdleLogoShadow");
+    logoShadow->setToolTip(tr("Add a soft shadow around the visible parts of a logo with transparency."));
+    logoShadow->setChecked(m_settings.rotationDisplayIdleLogoShadow());
+    auto *logoAppearance = new QHBoxLayout;
+    logoAppearance->addWidget(logoSize);
+    logoAppearance->addWidget(logoShadow);
+    logoAppearance->addStretch();
+    auto *logoSizeLabel = new QLabel(tr("Logo size"), appearance);
+    logoSizeLabel->setBuddy(logoSize);
+    appearanceLayout->addRow(logoSizeLabel, logoAppearance);
+    const auto updateLogoControls = [logoSizeLabel, logoSize, logoShadow](const QString &path) {
+        const bool hasLogo = !path.isEmpty();
+        logoSizeLabel->setEnabled(hasLogo);
+        logoSize->setEnabled(hasLogo);
+        logoShadow->setEnabled(hasLogo);
+    };
+    updateLogoControls(idleImagePath->text());
+    connect(idleImagePath, &QLineEdit::textChanged, this, updateLogoControls);
+    connect(logoSize, &QSpinBox::valueChanged, this, [this](int percent) {
+        m_settings.setRotationDisplayIdleLogoSize(percent);
+        emit rotationDisplaySettingsChanged();
+    });
+    connect(logoShadow, &QCheckBox::toggled, this, [this](bool enabled) {
+        m_settings.setRotationDisplayIdleLogoShadow(enabled);
+        emit rotationDisplaySettingsChanged();
+    });
     layout->addWidget(appearance);
     layout->addStretch();
     auto *tab = new QWidget(ui->displayTabs);

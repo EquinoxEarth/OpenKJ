@@ -86,6 +86,8 @@ private slots:
         settings.setRotationDisplayBackgroundImage({});
         settings.setRotationDisplayBackgroundDimming(0);
         settings.setRotationDisplayIdleImage({});
+        settings.setRotationDisplayIdleLogoSize(100);
+        settings.setRotationDisplayIdleLogoShadow(false);
         settings.setRotationDisplayTextColor(QColor("#f1f5f9"));
         QFont font = QApplication::font();
         font.setPointSize(48);
@@ -1166,6 +1168,65 @@ private slots:
         video->updateFrame(cdgFrame);
         QCOMPARE(colourAt(frameCenter), QColor(Qt::yellow));
         QCOMPARE(colourAt(paddingSample), settings.rotationDisplayBackgroundColor());
+    }
+
+    void idleLogoSizeAndShadowUpdateInTheLyricsPane()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("transparent logo.png");
+        QImage logo(80, 80, QImage::Format_ARGB32_Premultiplied);
+        logo.fill(Qt::transparent);
+        QPainter painter(&logo);
+        painter.fillRect(20, 20, 40, 40, Qt::magenta);
+        painter.end();
+        QVERIFY(logo.save(path));
+
+        Settings settings;
+        settings.setRotationDisplayVideoEnabled(true);
+        settings.setRotationDisplayBackgroundColor(Qt::white);
+        settings.setRotationDisplayIdleImage(path);
+        TableModelRotation model;
+        RotationDisplay display(model);
+        display.setDisplayVisible(true);
+        display.resize(900, 450);
+        auto *video = display.videoDisplay();
+        const auto center = video->geometry().center();
+        const int side = qMin(video->width(), video->height());
+        QVERIFY(side > 80);
+        const auto outerSample = center + QPoint(side / 6, 0);
+        const auto shadowSample = center + QPoint(0, side / 8 + 2);
+        const auto colourAt = [&display](QPoint point) {
+            const auto pixmap = display.grab();
+            return pixmap.toImage().pixelColor(point * pixmap.devicePixelRatio());
+        };
+        QCOMPARE(colourAt(outerSample), QColor(Qt::magenta));
+
+        settings.setRotationDisplayIdleLogoSize(50);
+        settings.sync();
+        QCOMPARE(Settings().rotationDisplayIdleLogoSize(), 50);
+        display.applySettings();
+        QCOMPARE(colourAt(center), QColor(Qt::magenta));
+        QCOMPARE(colourAt(outerSample), QColor(Qt::white));
+        QCOMPARE(colourAt(shadowSample), QColor(Qt::white));
+
+        settings.setRotationDisplayIdleLogoShadow(true);
+        settings.sync();
+        QVERIFY(Settings().rotationDisplayIdleLogoShadow());
+        display.applySettings();
+        QCOMPARE(colourAt(center), QColor(Qt::magenta));
+        const auto shade = colourAt(shadowSample);
+        QCOMPARE(shade.red(), shade.green());
+        QCOMPARE(shade.green(), shade.blue());
+        QVERIFY(shade.red() < 255);
+
+        QImage frame(300, 216, QImage::Format_RGB32);
+        frame.fill(Qt::yellow);
+        video->updateFrame(frame);
+        QCOMPARE(colourAt(center), QColor(Qt::yellow));
+        video->clearFrame();
+        QCOMPARE(colourAt(center), QColor(Qt::magenta));
+        QCOMPARE(colourAt(shadowSample), shade);
     }
 
     void singerRowsHaveAHeightLimitAndFitFullRotations()

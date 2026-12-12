@@ -135,6 +135,8 @@ public:
     void setRotationDisplayGeometry(const QByteArray &geometry);
     [[nodiscard]] bool rotationDisplayTicker() const;
     void setRotationDisplayTicker(bool enabled);
+    [[nodiscard]] QString rotationDisplayTickerLabel() const;
+    void setRotationDisplayTickerLabel(const QString &label);
     [[nodiscard]] int rotationDisplaySingerCount() const;
     void setRotationDisplaySingerCount(int count);
     [[nodiscard]] bool rotationDisplayShowEmptySingers() const;

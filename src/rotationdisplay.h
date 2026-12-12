@@ -88,11 +88,12 @@ private:
     QRectF m_tickerCurrentArea;
     QRectF m_tickerHeadingArea;
     bool m_ticker{false};
+    QString m_tickerLabel;
     struct TickerCard {
         qreal offset;
         qreal width;
         QString number;
-        QString name;
+        QString text;
     };
     QList<TickerCard> m_tickerCards;
     qreal m_tickerCycleWidth{0};

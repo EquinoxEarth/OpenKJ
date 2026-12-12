@@ -499,6 +499,16 @@ void Settings::setRotationDisplayTicker(bool enabled)
     settings->setValue("rotationDisplay/ticker", enabled);
 }
 
+QString Settings::rotationDisplayTickerLabel() const
+{
+    return settings->value("rotationDisplay/tickerLabel").toString();
+}
+
+void Settings::setRotationDisplayTickerLabel(const QString &label)
+{
+    settings->setValue("rotationDisplay/tickerLabel", label.trimmed());
+}
+
 int Settings::rotationDisplaySingerCount() const
 {
     return qBound(1, settings->value("rotationDisplay/singerCount", 5).toInt(), 20);

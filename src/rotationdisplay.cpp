@@ -233,7 +233,9 @@ void RotationDisplay::refreshSingers()
         m_emptySingerMessage = emptyMessage;
         rebuildTickerCards();
     }
-    const auto upcoming = m_names.isEmpty() ? m_emptySingerMessage : tr("Up next: %1").arg(m_names.join(", "));
+    auto upcoming = m_names.isEmpty() ? m_emptySingerMessage : tr("Up next: %1").arg(m_names.join(", "));
+    if (m_ticker && !m_names.isEmpty() && !m_tickerLabel.isEmpty())
+        upcoming = tr("%1. Ticker label: %2").arg(upcoming, m_tickerLabel);
     const auto current = currentSingerName();
     const auto description = current.isEmpty() ? upcoming : tr("Now singing: %1. %2").arg(current, upcoming);
     const bool descriptionChanged = accessibleDescription() != description;
@@ -263,6 +265,7 @@ void RotationDisplay::applySettings()
 {
     setFont(m_settings.rotationDisplayFont());
     m_ticker = m_settings.rotationDisplayTicker();
+    m_tickerLabel = m_settings.rotationDisplayTickerLabel();
     m_textColor = m_settings.rotationDisplayTextColor();
     const qreal opacity = m_settings.rotationDisplayRowOpacity() / 100.0;
     m_rowAlpha = qRound(255 * opacity);
@@ -503,12 +506,18 @@ void RotationDisplay::rebuildTickerCards()
         m_tickerNumberWidth = boldMetrics.horizontalAdvance(QString::number(m_names.size())) + inset;
         const qreal fixedWidth = 2 * inset + m_tickerNumberWidth;
         const qreal nameWidth = qMax(1.0, maxWidth - fixedWidth);
-        m_tickerCards.reserve(m_names.size());
+        const bool hasLabel = !m_tickerLabel.isEmpty();
+        m_tickerCards.reserve(m_names.size() + (hasLabel ? 1 : 0));
         for (qsizetype row = 0; row < m_names.size(); ++row) {
             const auto &metrics = row == 0 ? boldMetrics : normalMetrics;
             const qreal width = qMin(maxWidth, qMax(height * 2, fixedWidth + metrics.horizontalAdvance(m_names[row])));
             m_tickerCards.append({m_tickerCycleWidth, width, QString::number(row + 1),
                                   metrics.elidedText(m_names[row], Qt::ElideRight, nameWidth)});
+            m_tickerCycleWidth += width + gap;
+        }
+        if (hasLabel) {
+            const qreal width = qMax(height * 2, 2 * inset + boldMetrics.horizontalAdvance(m_tickerLabel));
+            m_tickerCards.append({m_tickerCycleWidth, width, {}, m_tickerLabel});
             m_tickerCycleWidth += width + gap;
         }
         if (m_syncTickerToDisplay) {
@@ -657,9 +666,15 @@ void RotationDisplay::paintTickerCards(QPainter &painter, const QRectF &area) co
     // Reuse the same spacing at the cycle boundary, including for a single singer.
     while (x < area.right()) {
         const auto &card = m_tickerCards[index];
-        painter.setFont(index == 0 ? m_tickerFirstFont : m_tickerFont);
-        drawSingerCard(painter, QRectF(x, area.top(), card.width, height), radius,
-                       inset, m_tickerNumberWidth, card.number, card.name, index == 0);
+        const QRectF cardRect(x, area.top(), card.width, height);
+        if (card.number.isEmpty()) {
+            painter.setFont(m_tickerFirstFont);
+            painter.setPen(m_accentColor);
+            painter.drawText(cardRect, Qt::AlignCenter | Qt::TextSingleLine, card.text);
+        } else {
+            painter.setFont(index == 0 ? m_tickerFirstFont : m_tickerFont);
+            drawSingerCard(painter, cardRect, radius, inset, m_tickerNumberWidth, card.number, card.text, index == 0);
+        }
         x += card.width + gap;
         index = (index + 1) % m_tickerCards.size();
     }

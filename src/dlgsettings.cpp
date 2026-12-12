@@ -475,6 +475,20 @@ void DlgSettings::setupRotationDisplayPage()
     singerLayout->addItems({tr("Vertical list"), tr("Horizontal ticker")});
     singerLayout->setCurrentIndex(m_settings.rotationDisplayTicker() ? 1 : 0);
     listLayout->addRow(tr("Singer list style"), singerLayout);
+    auto *tickerLabel = new QLineEdit(m_settings.rotationDisplayTickerLabel(), listGroup);
+    tickerLabel->setObjectName("lineEditRotationDisplayTickerLabel");
+    tickerLabel->setClearButtonEnabled(true);
+    tickerLabel->setPlaceholderText(tr("Optional"));
+    tickerLabel->setToolTip(tr("Shown between the last singer and the first singer on the ticker."));
+    listLayout->addRow(tr("Ticker label"), tickerLabel);
+    connect(tickerLabel, &QLineEdit::editingFinished, this, [this, tickerLabel] {
+        const auto label = tickerLabel->text().trimmed();
+        tickerLabel->setText(label);
+        if (label == m_settings.rotationDisplayTickerLabel())
+            return;
+        m_settings.setRotationDisplayTickerLabel(label);
+        emit rotationDisplaySettingsChanged();
+    });
     auto *count = new QSpinBox(listGroup);
     count->setObjectName("spinBoxRotationDisplaySingers");
     count->setRange(1, 20);
@@ -524,10 +538,13 @@ void DlgSettings::setupRotationDisplayPage()
     videoPosition->addItems({tr("Left of singer list"), tr("Right of singer list")});
     videoPosition->setCurrentIndex(m_settings.rotationDisplayVideoOnLeft() ? 0 : 1);
     videoLayout->addRow(tr("CDG/video position"), videoPosition);
-    const auto updateLayoutControls = [singerLayout, count, showVideo, videoPosition,
+    const auto updateLayoutControls = [singerLayout, tickerLabel, count, showVideo, videoPosition,
+                                       tickerLabelCaption = listLayout->labelForField(tickerLabel),
                                        countLabel = listLayout->labelForField(count),
                                        positionLabel = videoLayout->labelForField(videoPosition)] {
         const bool vertical = singerLayout->currentIndex() == 0;
+        tickerLabel->setEnabled(!vertical);
+        tickerLabelCaption->setEnabled(!vertical);
         count->setEnabled(vertical);
         countLabel->setEnabled(vertical);
         const bool positionEnabled = vertical && showVideo->isChecked();

@@ -75,6 +75,7 @@ private slots:
         settings.setRotationDisplayVisible(false);
         settings.setRotationDisplayFullscreen(false);
         settings.setRotationDisplayTicker(false);
+        settings.setRotationDisplayTickerLabel({});
         settings.setRotationDisplaySingerCount(5);
         settings.setRotationDisplayShowEmptySingers(false);
         settings.setRotationDisplayShowSummary(false);
@@ -1605,6 +1606,63 @@ private slots:
         }
         QVERIFY(repeated);
         QTRY_VERIFY_WITH_TIMEOUT(grabStrip() != first, 1500);
+    }
+
+    void tickerLabelAppearsOnceAfterTheLastSinger()
+    {
+        if (QGuiApplication::platformName() == QStringLiteral("cocoa"))
+            QSKIP("This test positions the Qt animation used by the offscreen backend.");
+
+        Settings settings;
+        settings.setRotationDisplayTicker(true);
+        TableModelRotation model;
+        model.onRotationLoaded(timedSingers().mid(0, 2));
+        RotationDisplay display(model);
+        display.resize(1100, 650);
+        display.show();
+        auto *ticker = display.findChild<QWidget *>("rotationTickerStrip");
+        auto *animation = display.findChild<QVariantAnimation *>("rotationTickerAnimation");
+        QVERIFY(ticker && animation && ticker->isVisible());
+        QCOMPARE(animation->state(), QAbstractAnimation::Running);
+        animation->pause();
+        const auto firstFrame = [&] {
+            animation->setCurrentTime(0);
+            return display.grab(ticker->geometry()).toImage();
+        };
+        const auto withoutLabel = firstFrame();
+        const int originalDuration = animation->duration();
+
+        settings.setRotationDisplayTickerLabel("  KJ  ");
+        settings.sync();
+        QCOMPARE(Settings().rotationDisplayTickerLabel(), QString("KJ"));
+        display.applySettings();
+        QCOMPARE(display.singerNames(), (QStringList{"A", "B"}));
+        QCOMPARE(display.accessibleDescription(), QString("Up next: A, B. Ticker label: KJ"));
+        const auto withLabel = firstFrame();
+        // The two short names and the short label each fit the minimum card width.
+        QVERIFY(qAbs(2 * animation->duration() - 3 * originalDuration) <= 3);
+        const QRect singerCards(0, 0, qFloor(4 * ticker->height() * withLabel.devicePixelRatio()), withLabel.height());
+        QCOMPARE(withLabel.copy(singerCards), withoutLabel.copy(singerCards));
+        QVERIFY(withLabel != withoutLabel);
+
+        settings.setRotationDisplayTicker(false);
+        display.applySettings();
+        QVERIFY(ticker->isHidden());
+        QCOMPARE(display.accessibleDescription(), QString("Up next: A, B"));
+        settings.setRotationDisplayTicker(true);
+        display.applySettings();
+        QCOMPARE(display.accessibleDescription(), QString("Up next: A, B. Ticker label: KJ"));
+        animation->pause();
+
+        settings.setRotationDisplayTickerLabel("   ");
+        display.applySettings();
+        QCOMPARE(animation->duration(), originalDuration);
+        QCOMPARE(firstFrame(), withoutLabel);
+        settings.setRotationDisplayTickerLabel("KJ");
+        display.applySettings();
+        model.onRotationLoaded({});
+        QTRY_COMPARE(display.accessibleDescription(), QString("Waiting for singers"));
+        QCOMPARE(animation->state(), QAbstractAnimation::Stopped);
     }
 
     void videoBackgroundFramesDoNotAdvanceTheTicker()

@@ -37,7 +37,7 @@ public slots:
     void applySettings();
     void setDisplayVisible(bool visible);
     void setFullscreen(bool fullscreen);
-    void setCurrentSinger(const QString &name, bool singing);
+    void setCurrentSinger(int singerId, const QString &name);
 
 signals:
     void visibilityChanged(bool visible);
@@ -59,6 +59,7 @@ private:
     QStringList m_names;
     QString m_emptySingerMessage;
     QString m_currentSinger;
+    int m_currentSingerId{-1};
     QColor m_textColor;
     int m_rowAlpha{0};
     int m_firstRowAlpha{0};

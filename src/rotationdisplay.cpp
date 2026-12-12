@@ -198,11 +198,12 @@ QString RotationDisplay::displayName(const QString &name) const
     return displayed.simplified();
 }
 
-void RotationDisplay::setCurrentSinger(const QString &name, bool singing)
+void RotationDisplay::setCurrentSinger(int singerId, const QString &name)
 {
-    const auto current = singing ? name.trimmed() : QString{};
-    if (current == m_currentSinger)
+    const auto current = name.trimmed();
+    if (singerId == m_currentSingerId && current == m_currentSinger)
         return;
+    m_currentSingerId = singerId;
     m_currentSinger = current;
     refresh();
 }
@@ -220,11 +221,11 @@ void RotationDisplay::refreshSingers()
     const int limit = m_ticker ? std::numeric_limits<int>::max() : m_settings.rotationDisplaySingerCount();
     const bool includeEmpty = m_settings.rotationDisplayShowEmptySingers();
     const bool filterByEndTime = m_rotation.nightEndTime().isValid();
-    auto names = m_rotation.upcomingSingerNames(limit, includeEmpty, filterByEndTime);
+    auto names = m_rotation.upcomingSingerNames(limit, includeEmpty, filterByEndTime, m_currentSingerId);
     for (auto &name : names)
         name = displayName(name);
     const auto emptyMessage = filterByEndTime && names.isEmpty() &&
-        !m_rotation.upcomingSingerNames(1, includeEmpty).isEmpty()
+        !m_rotation.upcomingSingerNames(1, includeEmpty, false, m_currentSingerId).isEmpty()
         ? tr("No singers before the end time") : tr("Waiting for singers");
     const bool listChanged = m_names != names || m_emptySingerMessage != emptyMessage;
     if (listChanged) {

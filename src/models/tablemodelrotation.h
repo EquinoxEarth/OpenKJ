@@ -91,7 +91,8 @@ public:
     [[nodiscard]] QStringList singers() const;
     [[nodiscard]] okj::RotationSinger nextSinger() const;
     [[nodiscard]] int resumeAfterSingerId(bool upNext = false) const;
-    [[nodiscard]] QStringList upcomingSingerNames(int limit, bool includeEmpty, bool hidePastEndTime = false) const;
+    [[nodiscard]] QStringList upcomingSingerNames(int limit, bool includeEmpty, bool hidePastEndTime = false,
+                                                   int excludedSingerId = -1) const;
     [[nodiscard]] int singerTurnDistance(int singerId) const;
     void loadData();
     void commitChanges();
@@ -135,7 +136,7 @@ private:
     QList<okj::RotationSinger> m_expectedState;
     [[nodiscard]] int estimatedTurnSeconds(const okj::RotationSinger &singer) const;
     Settings m_settings;
-    [[nodiscard]] QList<int> upcomingSingerPositions(int limit, bool includeEmpty) const;
+    [[nodiscard]] QList<int> upcomingSingerPositions(int limit, bool includeEmpty, int excludedSingerId = -1) const;
     [[nodiscard]] QVariant getTooltipData(const QModelIndex &index) const;
     [[nodiscard]] QVariant getDisplayData(const QModelIndex &index) const;
     [[nodiscard]] QVariant getColumnSizeHint(const QModelIndex &index) const;

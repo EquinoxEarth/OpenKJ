@@ -1666,6 +1666,7 @@ void MainWindow::recordKaraokeStart(const KaraokePlaybackRequest &request)
             ui->tableViewRotation->clearSelection();
             ui->tableViewRotation->selectRow(m_rotModel.getSinger(singer.id).position);
         }
+        m_rotationDisplay->setCurrentSinger(singer.id, singer.name);
     }
 }
 
@@ -2270,10 +2271,10 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
         return;
     if (state == MediaBackend::PlayingState && !m_karaokePlaybackActive && !m_startingKaraokePlayback)
         return;
-    m_rotationDisplay->setCurrentSinger(m_curSinger, state == MediaBackend::PlayingState);
     if (state == MediaBackend::StoppedState) {
         m_rotModel.setPlaybackActive(false);
         m_rotModel.setCurRemainSecs(0);
+        m_rotationDisplay->setCurrentSinger(-1, {});
         m_playingQueueSongId = -1;
         m_analyticsTab->setPlayingQueueId(0);
         audioRecorder.stop();

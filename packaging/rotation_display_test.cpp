@@ -813,7 +813,7 @@ private slots:
         model.setCurrentSinger(11);
         model.setCurRemainSecs(30);
         model.setPlaybackActive(true);
-        display.setCurrentSinger("B", true);
+        display.setCurrentSinger(11, "B");
         QTRY_COMPARE(display.singerNames(), (QStringList{"C", "D"}));
         QCOMPARE(display.currentSingerName(), QString("B"));
         QVERIFY(!model.singerLikelyPastEndTime(11));
@@ -830,8 +830,7 @@ private slots:
         QCOMPARE(model.nextSinger().name, QString("C"));
 
         model.setNightEndTime({});
-        const QStringList fullOrder = ticker ? QStringList{"C", "D", "A", "B"} : QStringList{"C", "D", "A"};
-        QTRY_COMPARE(display.singerNames(), fullOrder);
+        QTRY_COMPARE(display.singerNames(), (QStringList{"C", "D", "A"}));
         model.setNightEndTime(cutoff);
         QTRY_COMPARE(display.singerNames(), (QStringList{"C", "D"}));
     }
@@ -892,9 +891,9 @@ private slots:
         QCOMPARE(model.upcomingSingerNames(3, true), QStringList({"TONY B", "Dana M", "aLeX"}));
         Settings().setRotationDisplayShowEmptySingers(true);
         RotationDisplay display(model);
-        display.setCurrentSinger(model.getSinger(57).name, true);
+        display.setCurrentSinger(57, model.getSinger(57).name);
         QCOMPARE(display.currentSingerName(), QString("TONY B"));
-        QCOMPARE(display.singerNames(), QStringList({"TONY B", "Dana M", "aLeX"}));
+        QCOMPARE(display.singerNames(), QStringList({"Dana M", "aLeX"}));
 
         QVERIFY(query.exec("UPDATE regularVenues SET tag = 'HOTEL' WHERE id = 2"));
         QSignalSpy changed(&model, &TableModelRotation::dataChanged);
@@ -935,12 +934,16 @@ private slots:
         model.setCurrentSinger(records[currentRow].id);
         RotationDisplay display(model);
         QCOMPARE(display.singerNames(), expected);
+        display.setCurrentSinger(records[currentRow].id, records[currentRow].name);
+        auto duringPlayback = expected;
+        duringPlayback.removeLast();
+        QCOMPARE(display.singerNames(), duringPlayback);
         // Moving the active singer to the top must not change the announced order.
         if (keepCurrentOnTop)
             model.singerMove(currentRow, 0);
         QCOMPARE(model.upcomingSingerNames(20, false), expected);
         QCOMPARE(model.nextSinger().name, expected.first());
-        QTRY_COMPARE(display.singerNames(), expected);
+        QTRY_COMPARE(display.singerNames(), duringPlayback);
         const auto announcedSong = model.nextSinger().nextSongPath();
         // The stop handler moves the completed singer to the bottom, then clears
         // the active singer before choosing the countdown and playback target.
@@ -948,6 +951,7 @@ private slots:
             model.singerMove(model.getSinger(model.currentSinger()).position, 3);
             model.setCurrentSinger(-1);
         }
+        display.setCurrentSinger(-1, {});
         QCOMPARE(model.upcomingSingerNames(20, false), expected);
         QCOMPARE(model.nextSinger().name, expected.first());
         QCOMPARE(model.nextSinger().nextSongPath(), announcedSong);
@@ -989,6 +993,13 @@ private slots:
         model.onRotationLoaded(records);
         QCOMPARE(model.nextSinger().id, 105);
         QTRY_COMPARE(display.singerNames(), QStringList({"Morgan"}));
+        display.setCurrentSinger(105, "Morgan");
+        model.setNightEndTime(QDateTime::currentDateTime().addSecs(60));
+        QVERIFY(display.singerNames().isEmpty());
+        QCOMPARE(display.accessibleDescription(), QString("Now singing: Morgan. Waiting for singers"));
+        model.setNightEndTime({});
+        display.setCurrentSinger(-1, {});
+        QCOMPARE(display.singerNames(), QStringList({"Morgan"}));
         records.first().cachedNextSongPath.clear();
         model.onRotationLoaded(records);
         QVERIFY(!model.nextSinger().isValid());
@@ -1058,32 +1069,34 @@ private slots:
         model.setCurrentSinger(71);
         const auto originalNames = model.upcomingSingerNames(5, false);
         RotationDisplay display(model);
-        display.setCurrentSinger(records[0].name, true);
+        display.setCurrentSinger(71, records[0].name);
         QCOMPARE(display.currentSingerName(), records[0].name);
-        QCOMPARE(display.singerNames(), originalNames);
+        const auto otherSingers = originalNames.mid(0, originalNames.size() - 1);
+        QCOMPARE(display.singerNames(), otherSingers);
         Settings settings;
         settings.setRotationDisplayHideNameNotes(true);
         display.applySettings();
         QVERIFY(Settings().rotationDisplayHideNameNotes());
         QCOMPARE(display.currentSingerName(), QString("Austin"));
-        // Separate singers remain separate even when their displayed names match.
+        // The upcoming Austin is a different singer from the one performing.
         QCOMPARE(display.singerNames(), QStringList({"Austin", QString::fromUtf8("Zoë Smith"),
-                                                     QString::fromUtf8("René"), "Austin"}));
+                                                     QString::fromUtf8("René")}));
         QVERIFY(!display.accessibleDescription().contains("Wendy"));
         QVERIFY(!display.accessibleDescription().contains("Sue"));
         QCOMPARE(model.upcomingSingerNames(5, false), originalNames);
         QCOMPARE(model.getSinger(71).name, records[0].name);
-        display.setCurrentSinger("(Wendy)", true);
+        display.setCurrentSinger(71, "(Wendy)");
         QVERIFY(display.currentSingerName().isEmpty());
         QVERIFY(!display.accessibleDescription().contains("Wendy"));
-        display.setCurrentSinger(records[0].name, true);
+        display.setCurrentSinger(71, records[0].name);
         settings.setRotationDisplayHideNameNotes(false);
         display.applySettings();
-        // Toggling off restores both areas immediately, including the active singer.
+        // Toggling off restores the full names in both areas.
         QCOMPARE(display.currentSingerName(), records[0].name);
-        QCOMPARE(display.singerNames(), originalNames);
-        display.setCurrentSinger(records[0].name, false);
+        QCOMPARE(display.singerNames(), otherSingers);
+        display.setCurrentSinger(-1, {});
         QVERIFY(display.currentSingerName().isEmpty());
+        QCOMPARE(display.singerNames(), originalNames);
     }
 
     void accentColourUpdatesCurrentSingerAndFirstNumber()
@@ -1117,7 +1130,7 @@ private slots:
             return count;
         };
         QVERIFY(countColour(display.grab().toImage(), original) > 0);
-        display.setCurrentSinger("Alex", true);
+        display.setCurrentSinger(71, "Alex");
         const auto before = display.grab().toImage();
 
         settings.setRotationDisplayAccentColor(custom);
@@ -1129,7 +1142,7 @@ private slots:
         QCOMPARE(countColour(after, settings.rotationDisplayTextColor()),
                  countColour(before, settings.rotationDisplayTextColor()));
         const int withCurrentSinger = countColour(after, custom);
-        display.setCurrentSinger("Alex", false);
+        display.setCurrentSinger(-1, {});
         const int firstNumberOnly = countColour(display.grab().toImage(), custom);
         QVERIFY(firstNumberOnly > 0);
         QVERIFY(withCurrentSinger > firstNumberOnly);
@@ -1509,7 +1522,7 @@ private slots:
         RotationDisplay display(model);
         display.resize(1100, 650);
         display.show();
-        display.setCurrentSinger("Morgan", true);
+        display.setCurrentSinger(105, "Morgan");
         QCOMPARE(display.singerNames(), QStringList({"Drew", "Singer 1"}));
         auto *video = display.videoDisplay();
         QVERIFY(video->geometry().center().x() > display.width() / 2);
@@ -1517,7 +1530,7 @@ private slots:
         settings.setRotationDisplayTicker(true);
         display.applySettings();
         QVERIFY(Settings().rotationDisplayTicker());
-        QCOMPARE(display.singerNames(), expected);
+        QCOMPARE(display.singerNames(), expected.mid(0, expected.size() - 1));
         QCOMPARE(display.currentSingerName(), QString("Morgan"));
         RotationDisplay restored(model);
         QCOMPARE(restored.singerNames(), expected);
@@ -1536,8 +1549,9 @@ private slots:
 
         settings.setRotationDisplayShowEmptySingers(true);
         display.applySettings();
+        expected.removeLast(); // Morgan is still performing.
         expected.prepend("Taylor");
-        expected.insert(expected.size() - 1, "Jamie");
+        expected.append("Jamie");
         QCOMPARE(display.singerNames(), expected);
 
         settings.setRotationDisplayTicker(false);

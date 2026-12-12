@@ -949,7 +949,7 @@ const okj::RotationSinger &TableModelRotation::getSingerByName(const QString &na
     return candidate && !ambiguous ? *candidate : InvalidSinger;
 }
 
-QList<int> TableModelRotation::upcomingSingerPositions(int limit, bool includeEmpty) const
+QList<int> TableModelRotation::upcomingSingerPositions(int limit, bool includeEmpty, int excludedSingerId) const
 {
     QList<int> positions;
     const int count = static_cast<int>(m_singers.size());
@@ -972,7 +972,7 @@ QList<int> TableModelRotation::upcomingSingerPositions(int limit, bool includeEm
         if (keepCurrentOnTop)
             row = step == count - 1 ? currentRow : (step < currentRow ? step : step + 1);
         const auto &singer = m_singers[row];
-        if (singer.isValid() && (includeEmpty || !singer.nextSongPath().isEmpty()))
+        if (singer.isValid() && singer.id != excludedSingerId && (includeEmpty || !singer.nextSongPath().isEmpty()))
             positions.append(row);
     }
     return positions;
@@ -1002,14 +1002,15 @@ int TableModelRotation::resumeAfterSingerId(bool upNext) const
     return nextId;
 }
 
-QStringList TableModelRotation::upcomingSingerNames(int limit, bool includeEmpty, bool hidePastEndTime) const
+QStringList TableModelRotation::upcomingSingerNames(int limit, bool includeEmpty, bool hidePastEndTime,
+                                                    int excludedSingerId) const
 {
     QStringList names;
     if (limit <= 0)
         return names;
     const auto now = hidePastEndTime && m_nightEndTime.isValid() ? QDateTime::currentDateTime() : QDateTime{};
     const int candidateLimit = now.isValid() ? int(m_singers.size()) : limit;
-    for (const int row : upcomingSingerPositions(candidateLimit, includeEmpty)) {
+    for (const int row : upcomingSingerPositions(candidateLimit, includeEmpty, excludedSingerId)) {
         const auto &singer = m_singers[row];
         if (now.isValid() && nextTurnStartsAtOrAfterEndTime(singer.id, now))
             continue;

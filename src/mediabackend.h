@@ -151,6 +151,10 @@ private:
     QMutex m_frameMutex;
     QImage m_pendingFrame;
     bool m_frameDeliveryQueued{false};
+    QThreadPool m_cdgScalePool;
+    QFutureWatcher<std::shared_ptr<VideoDisplayFrame>> m_cdgScaleWatcher{this};
+    quint64 m_scalingGeneration{0};
+    void presentVideoFrame(const std::shared_ptr<VideoDisplayFrame> &frame, quint64 generation);
 
     void queueVideoFrame(QImage image, quint64 generation);
     void deliverVideoFrame();

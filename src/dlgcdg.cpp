@@ -1,10 +1,10 @@
 #include "dlgcdg.h"
 #include "ui_dlgcdg.h"
+#include "backgroundvideo.h"
 #include <QSvgRenderer>
 #include <QPainter>
 #include <QDir>
 #include <QImageReader>
-#include <QMediaPlayer>
 #include <QScreen>
 #include <QGuiApplication>
 #include <QtMath>
@@ -52,6 +52,11 @@ DlgCdg::DlgCdg(MediaBackend &KaraokeBackend, MediaBackend &BreakBackend, QWidget
     m_tWidget->setTextColor(m_settings.cdgRemainTextColor());
     m_tWidget->setBackgroundColor(m_settings.cdgRemainBgColor());
     setSlideshowInterval(m_settings.slideShowInterval());
+    m_backgroundVideo = new BackgroundVideoOutput(ui->videoDisplayKar);
+    connect(ui->videoDisplayKar, &VideoDisplay::activeVideoChanged, this, &DlgCdg::syncBackgroundPlayback);
+    connect(m_backgroundVideo, &BackgroundVideoOutput::frameReady, this, [this](const QImage &image) {
+        ui->videoDisplayKar->setIdleImage(QPixmap::fromImage(image), Qt::KeepAspectRatioByExpanding);
+    });
     applyBackgroundImageMode();
     applyIdleLogo();
     applyIdleLogoAppearance();
@@ -178,6 +183,7 @@ void DlgCdg::showAlert(bool show)
             ui->videoDisplayKar->show();
         }
     }
+    syncBackgroundPlayback();
 }
 
 void DlgCdg::setNextSinger(const QString &name)
@@ -265,33 +271,22 @@ void DlgCdg::applyIdleLogoAppearance()
 
 void DlgCdg::updateBackgroundVideo(const QString &path)
 {
-    const auto source = isVisible() && !path.isEmpty() ? QUrl::fromLocalFile(path) : QUrl{};
-    if (!m_backgroundPlayer) {
-        if (source.isEmpty())
-            return;
-        m_backgroundPlayer = new QMediaPlayer(this);
-        auto *sink = new QVideoSink(m_backgroundPlayer);
-        m_backgroundPlayer->setVideoSink(sink);
-        m_backgroundPlayer->setLoops(QMediaPlayer::Infinite);
-        connect(m_backgroundPlayer, &QMediaPlayer::tracksChanged, this, [this] {
-            m_backgroundPlayer->setActiveAudioTrack(-1);
-        });
-        connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-            if (isVisible() && !m_backgroundPlayer->source().isEmpty() && frame.isValid())
-                ui->videoDisplayKar->setIdleImage(QPixmap::fromImage(frame.toImage()), Qt::KeepAspectRatioByExpanding);
-        });
-    }
-    if (m_backgroundPlayer->source() != source) {
-        m_backgroundPlayer->setSource(source);
+    if (m_backgroundVideo->setSource(isVisible() ? path : QString{}))
         ui->videoDisplayKar->setIdleImage({});
-    }
-    if (!source.isEmpty())
-        m_backgroundPlayer->play();
+    syncBackgroundPlayback();
+}
+
+void DlgCdg::syncBackgroundPlayback()
+{
+    if (m_backgroundVideo)
+        m_backgroundVideo->setActive(isVisible() && !isMinimized() &&
+                                     !ui->videoDisplayKar->isHidden() && !ui->videoDisplayKar->hasActiveVideo());
 }
 
 void DlgCdg::timerSlideShowTimeout()
 {
-    if (!ui->videoDisplayKar->hasActiveVideo() && !ui->videoDisplayBm->hasActiveVideo())
+    if (isVisible() && !isMinimized() && !ui->videoDisplayKar->isHidden() &&
+        !ui->videoDisplayKar->hasActiveVideo() && !ui->videoDisplayBm->hasActiveVideo())
     {
         slideShowMoveNext();
     }
@@ -407,8 +402,10 @@ void DlgCdg::makeWidescreen()
 void DlgCdg::changeEvent(QEvent *event)
 {
     QDialog::changeEvent(event);
-    if (event->type() == QEvent::WindowStateChange)
+    if (event->type() == QEvent::WindowStateChange) {
         ui->btnMakeWidescreen->setEnabled(!isFullScreen());
+        syncBackgroundPlayback();
+    }
 }
 
 void DlgCdg::cdgOffsetsChanged()
@@ -452,7 +449,12 @@ void DlgCdg::showEvent(QShowEvent *event)
 
 void DlgCdg::hideEvent(QHideEvent *event)
 {
-    updateBackgroundVideo({});
+    // macOS sends a spontaneous hide while minimizing. Keep the paused
+    // source so restoring the window continues from the same frame.
+    if (event->spontaneous() && isMinimized())
+        syncBackgroundPlayback();
+    else
+        updateBackgroundVideo({});
     m_settings.saveWindowState(this);
     QWidget::hideEvent(event);
 }

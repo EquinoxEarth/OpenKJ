@@ -1,18 +1,14 @@
 #include "rotationdisplay.h"
+#include "backgroundvideo.h"
 #include "models/tablemodelrotation.h"
 #include "videodisplay.h"
 
 #include <QAction>
-#include <QBuffer>
 #include <QCloseEvent>
-#include <QFile>
-#include <QFileInfo>
 #include <QGuiApplication>
 #include <QHideEvent>
 #include <QImageReader>
 #include <QLabel>
-#include <QMediaPlayer>
-#include <QVideoSink>
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
@@ -23,7 +19,6 @@
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QWindow>
-#include <QtConcurrentRun>
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
@@ -32,7 +27,6 @@
 
 namespace {
 constexpr qreal tickerPixelsPerMillisecond = 0.075;
-constexpr qint64 backgroundVideoCacheLimit = 256 * 1024 * 1024;
 
 qreal tickerCardInset(qreal height)
 {
@@ -144,28 +138,11 @@ RotationDisplay::RotationDisplay(TableModelRotation &rotation, QWidget *parent)
         m_tickerOffset = progress.toReal() * m_tickerCycleWidth;
         m_tickerStrip->invalidate();
     });
-    m_backgroundFramePool.setMaxThreadCount(1);
-    connect(&m_backgroundLoadWatcher, &QFutureWatcher<QByteArray>::finished, this, [this] {
-        const auto source = std::exchange(m_loadingBackgroundSource, {});
-        auto data = m_backgroundLoadWatcher.future().takeResult();
-        if (m_backgroundIsVideo && source == QUrl::fromLocalFile(m_backgroundImagePath)) {
-            setBackgroundVideoSource(source, std::move(data));
-            if (isVisible())
-                m_backgroundPlayer->play();
-        } else {
-            updateBackgroundPlayback();
-        }
-    });
-    connect(&m_backgroundFrameWatcher, &QFutureWatcher<QImage>::finished, this, [this] {
-        auto image = m_backgroundFrameWatcher.future().takeResult();
-        m_backgroundFramePreparing = false;
-        if (!image.isNull() && isVisible() && m_backgroundIsVideo &&
-            m_preparingBackgroundGeneration == m_backgroundGeneration) {
-            m_readyBackgroundFrame = QPixmap::fromImage(std::move(image));
-            if (!m_tickerRefreshClock.isValid() && presentBackgroundFrame())
-                update();
-        }
-        prepareBackgroundFrame();
+    m_backgroundVideo = new BackgroundVideoOutput(this);
+    connect(m_backgroundVideo, &BackgroundVideoOutput::frameReady, this, [this](const QImage &image) {
+        m_readyBackgroundFrame = QPixmap::fromImage(image);
+        if (!m_tickerRefreshClock.isValid() && presentBackgroundFrame())
+            update();
     });
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this] {
         QTimer::singleShot(0, this, &RotationDisplay::ensureOnScreen);
@@ -205,6 +182,8 @@ void RotationDisplay::setCurrentSinger(int singerId, const QString &name)
         return;
     m_currentSingerId = singerId;
     m_currentSinger = current;
+    m_staticLayer = {};
+    update();
     refresh();
 }
 
@@ -213,7 +192,6 @@ void RotationDisplay::refresh()
     refreshSingers();
     if (!m_summary->isHidden())
         updateSummary(m_rotation.rotationDuration());
-    update();
 }
 
 void RotationDisplay::refreshSingers()
@@ -229,6 +207,8 @@ void RotationDisplay::refreshSingers()
         ? tr("No singers before the end time") : tr("Waiting for singers");
     const bool listChanged = m_names != names || m_emptySingerMessage != emptyMessage;
     if (listChanged) {
+        if (!m_ticker)
+            m_staticLayer = {};
         m_names = std::move(names);
         m_emptySingerMessage = emptyMessage;
         rebuildTickerCards();
@@ -241,7 +221,7 @@ void RotationDisplay::refreshSingers()
     const bool descriptionChanged = accessibleDescription() != description;
     if (descriptionChanged)
         setAccessibleDescription(description);
-    if (listChanged || descriptionChanged)
+    if (!m_ticker && listChanged)
         update();
 }
 
@@ -257,7 +237,6 @@ void RotationDisplay::updateSummary(int durationSeconds)
     if (m_summary->text() != text) {
         m_summary->setText(text);
         updateContentGeometry();
-        update();
     }
 }
 
@@ -274,10 +253,12 @@ void RotationDisplay::applySettings()
     m_accentColor = m_settings.rotationDisplayAccentColor();
     m_backgroundColor = m_settings.rotationDisplayBackgroundColor();
     m_backgroundDimAlpha = qRound(m_settings.rotationDisplayBackgroundDimming() * 255.0 / 100);
+    m_backgroundVideo->setDimming(m_backgroundColor, m_backgroundDimAlpha);
     const auto backgroundPath = m_settings.rotationDisplayBackgroundImage();
     if (backgroundPath != m_backgroundImagePath ||
         (!m_backgroundIsVideo && !backgroundPath.isEmpty() && m_backgroundImage.isNull())) {
-        discardPendingBackgroundFrames();
+        m_readyBackgroundFrame = {};
+        m_backgroundVideo->setSource({});
         m_backgroundImagePath = backgroundPath;
         m_backgroundIsVideo = VideoDisplay::isBackgroundVideo(backgroundPath);
         m_backgroundImage = {};
@@ -308,115 +289,12 @@ void RotationDisplay::applySettings()
 
 void RotationDisplay::updateBackgroundPlayback()
 {
-    const auto source = m_backgroundIsVideo
-        ? QUrl::fromLocalFile(m_backgroundImagePath) : QUrl{};
-    if (!m_backgroundPlayer) {
-        if (!isVisible() || source.isEmpty())
-            return;
-        m_backgroundPlayer = new QMediaPlayer(this);
-        auto *sink = new QVideoSink(m_backgroundPlayer);
-        m_backgroundPlayer->setVideoSink(sink);
-        m_backgroundPlayer->setLoops(QMediaPlayer::Infinite);
-        connect(m_backgroundPlayer, &QMediaPlayer::tracksChanged, this, [this] {
-            m_backgroundPlayer->setActiveAudioTrack(-1);
-        });
-        connect(m_backgroundPlayer, &QMediaPlayer::errorOccurred, this, [this] {
-            if (!m_backgroundBuffer || m_backgroundPlayer->error() == QMediaPlayer::NoError)
-                return;
-            const auto source = m_backgroundPlayer->source();
-            setBackgroundVideoSource(source);
-            if (isVisible())
-                m_backgroundPlayer->play();
-        }, Qt::QueuedConnection);
-        connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-            if (!isVisible() || !m_backgroundIsVideo || !frame.isValid())
-                return;
-            m_pendingBackgroundFrame = frame;
-            prepareBackgroundFrame();
-        });
-    }
-    if (m_backgroundPlayer->source() != source) {
-        if (!m_backgroundPlayer->source().isEmpty())
-            setBackgroundVideoSource({});
-        if (isVisible() && !source.isEmpty() && m_loadingBackgroundSource.isEmpty()) {
-            m_loadingBackgroundSource = source;
-            m_backgroundLoadWatcher.setFuture(QtConcurrent::run([path = source.toLocalFile()] {
-                QFile file(path);
-                if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
-                    return QByteArray{};
-                const auto size = file.size();
-                if (size <= 0 || size > backgroundVideoCacheLimit)
-                    return QByteArray{};
-                auto data = file.read(size + 1);
-                return data.size() == size ? data : QByteArray{};
-            }));
-        }
-        return;
-    }
-    if (source.isEmpty())
-        return;
-    if (isVisible()) {
-        m_backgroundPlayer->play();
-    } else {
-        discardPendingBackgroundFrames();
-        m_backgroundPlayer->pause();
-    }
-}
-
-void RotationDisplay::setBackgroundVideoSource(const QUrl &source, QByteArray data)
-{
-    discardPendingBackgroundFrames();
-    auto *oldBuffer = std::exchange(m_backgroundBuffer, nullptr);
-    if (data.isEmpty()) {
-        m_backgroundPlayer->setSource(source);
-    } else {
-        m_backgroundBuffer = new QBuffer(m_backgroundPlayer);
-        m_backgroundBuffer->setData(std::move(data));
-        m_backgroundBuffer->open(QIODevice::ReadOnly);
-        m_backgroundPlayer->setSourceDevice(m_backgroundBuffer, source);
-    }
-    if (oldBuffer)
-        oldBuffer->deleteLater();
-}
-
-void RotationDisplay::discardPendingBackgroundFrames()
-{
-    ++m_backgroundGeneration;
-    m_pendingBackgroundFrame = {};
-    m_readyBackgroundFrame = {};
-}
-
-void RotationDisplay::prepareBackgroundFrame()
-{
-    if (m_backgroundFramePreparing || !m_pendingBackgroundFrame.isValid())
-        return;
-    m_backgroundFramePreparing = true;
-    const auto frame = std::exchange(m_pendingBackgroundFrame, {});
-    m_preparingBackgroundGeneration = m_backgroundGeneration;
-    const qreal scale = devicePixelRatioF();
-    const QSize pixels(qCeil(width() * scale), qCeil(height() * scale));
-    m_backgroundFrameWatcher.setFuture(QtConcurrent::run(&m_backgroundFramePool,
-        [frame, pixels, scale, color = m_backgroundColor, dim = m_backgroundDimAlpha] {
-        const auto source = frame.toImage();
-        if (source.isNull())
-            return QImage{};
-        QImage result(pixels, QImage::Format_RGB32);
-        if (result.isNull())
-            return result;
-        if (source.hasAlphaChannel())
-            result.fill(color.rgb());
-        {
-            QPainter painter(&result);
-            painter.setRenderHint(QPainter::SmoothPixmapTransform);
-            QRect target(QPoint(), source.size().scaled(pixels, Qt::KeepAspectRatioByExpanding));
-            target.moveCenter(result.rect().center());
-            painter.drawImage(target, source);
-            if (dim > 0)
-                painter.fillRect(result.rect(), QColor(0, 0, 0, dim));
-        }
-        result.setDevicePixelRatio(scale);
-        return result;
-    }));
+    const bool active = m_backgroundIsVideo && isVisible() && !isMinimized();
+    if (active)
+        m_backgroundVideo->setSource(m_backgroundImagePath, BackgroundVideoOutput::Loading::Preload);
+    else
+        m_readyBackgroundFrame = {};
+    m_backgroundVideo->setActive(active);
 }
 
 bool RotationDisplay::presentBackgroundFrame()
@@ -430,6 +308,8 @@ bool RotationDisplay::presentBackgroundFrame()
 
 void RotationDisplay::updateContentGeometry()
 {
+    m_staticLayer = {};
+    update();
     const qreal margin = qBound(12.0, m_ticker ? qMin(width() * 0.055, height() * 0.065) : width() * 0.055, 64.0);
     m_singerArea = QRectF(rect()).adjusted(margin, margin, -margin, -margin);
     if (m_summary && !m_summary->isHidden()) {
@@ -489,6 +369,7 @@ int RotationDisplay::maxFontPixels() const
 
 void RotationDisplay::rebuildTickerCards()
 {
+    m_cardImages.clear();
     m_tickerCards.clear();
     m_tickerCycleWidth = 0;
     if (m_ticker && !m_tickerStrip->rect().isEmpty() && !m_names.isEmpty()) {
@@ -613,11 +494,11 @@ void RotationDisplay::drawSingerCard(QPainter &painter, const QRectF &rect, qrea
                      Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, name);
 }
 
-void RotationDisplay::paintTickerHeadings(QPainter &painter, const QPaintEvent &event) const
+void RotationDisplay::paintTickerHeadings(QPainter &painter) const
 {
     QFont headingFont = font();
     headingFont.setBold(true);
-    if (!m_currentSinger.isEmpty() && event.region().intersects(m_tickerCurrentArea.toAlignedRect())) {
+    if (!m_currentSinger.isEmpty()) {
         headingFont.setPixelSize(qMax(8, qRound(m_tickerCurrentArea.height() * 0.68)));
         painter.setFont(headingFont);
         const QFontMetricsF metrics(headingFont);
@@ -636,7 +517,7 @@ void RotationDisplay::paintTickerHeadings(QPainter &painter, const QPaintEvent &
         painter.setPen(m_accentColor);
         painter.drawText(line, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, name);
     }
-    if (m_showHeading && event.region().intersects(m_tickerHeadingArea.toAlignedRect())) {
+    if (m_showHeading) {
         headingFont.setPixelSize(qMax(8, qRound(m_tickerHeadingArea.height() * 0.74)));
         painter.setFont(headingFont);
         painter.setPen(m_textColor);
@@ -644,7 +525,7 @@ void RotationDisplay::paintTickerHeadings(QPainter &painter, const QPaintEvent &
     }
 }
 
-void RotationDisplay::paintTickerCards(QPainter &painter, const QRectF &area) const
+void RotationDisplay::paintTickerCards(QPainter &painter, const QRectF &area)
 {
     if (m_tickerCards.isEmpty()) {
         QFont waitingFont = font();
@@ -666,14 +547,37 @@ void RotationDisplay::paintTickerCards(QPainter &painter, const QRectF &area) co
     // Reuse the same spacing at the cycle boundary, including for a single singer.
     while (x < area.right()) {
         const auto &card = m_tickerCards[index];
-        const QRectF cardRect(x, area.top(), card.width, height);
-        if (card.number.isEmpty()) {
-            painter.setFont(m_tickerFirstFont);
-            painter.setPen(m_accentColor);
-            painter.drawText(cardRect, Qt::AlignCenter | Qt::TextSingleLine, card.text);
+        const auto ratio = painter.device()->devicePixelRatioF();
+        auto *cached = m_cardImages.object(index);
+        if (cached && cached->devicePixelRatio() == ratio) {
+            painter.drawPixmap(QPointF(x, area.top()), *cached);
         } else {
-            painter.setFont(index == 0 ? m_tickerFirstFont : m_tickerFont);
-            drawSingerCard(painter, cardRect, radius, inset, m_tickerNumberWidth, card.number, card.text, index == 0);
+            const auto draw = [&](QPainter &target, const QRectF &cardRect) {
+                if (card.number.isEmpty()) {
+                    target.setFont(m_tickerFirstFont);
+                    target.setPen(m_accentColor);
+                    target.drawText(cardRect, Qt::AlignCenter | Qt::TextSingleLine, card.text);
+                } else {
+                    target.setFont(index == 0 ? m_tickerFirstFont : m_tickerFont);
+                    drawSingerCard(target, cardRect, radius, inset, m_tickerNumberWidth,
+                                   card.number, card.text, index == 0);
+                }
+            };
+            // Very long custom labels should never allocate an unbounded bitmap.
+            const QRectF target(x, area.top(), card.width, height);
+            if (card.width > area.width()) {
+                draw(painter, target);
+            } else {
+                QPixmap image(qCeil(card.width * ratio), qCeil(height * ratio));
+                image.setDevicePixelRatio(ratio);
+                image.fill(Qt::transparent);
+                QPainter cardPainter(&image);
+                cardPainter.setRenderHint(QPainter::Antialiasing);
+                draw(cardPainter, QRectF(QPointF(), target.size()));
+                cardPainter.end();
+                painter.drawPixmap(target.topLeft(), image);
+                m_cardImages.insert(index, new QPixmap(image), image.width() * image.height() * 4);
+            }
         }
         x += card.width + gap;
         index = (index + 1) % m_tickerCards.size();
@@ -786,6 +690,8 @@ void RotationDisplay::hideEvent(QHideEvent *event)
         saveWindowedGeometry();
     if (!m_shuttingDown && !m_changingState)
         m_settings.setRotationDisplayVisible(false);
+    m_staticLayer = {};
+    m_cardImages.clear();
     QWidget::hideEvent(event);
     updateTickerAnimation();
     updateBackgroundPlayback();
@@ -811,6 +717,7 @@ void RotationDisplay::changeEvent(QEvent *event)
         m_fullscreenAction->setChecked(isFullScreen());
         m_settings.setRotationDisplayFullscreen(isFullScreen());
         updateTickerAnimation();
+        updateBackgroundPlayback();
     }
 }
 
@@ -818,29 +725,50 @@ void RotationDisplay::paintEvent(QPaintEvent *event)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    if (m_backgroundIsVideo && !m_backgroundImage.isNull()) {
-        if (m_backgroundImage.deviceIndependentSize() == QSizeF(size()))
+    if (m_backgroundIsVideo) {
+        if (m_backgroundImage.isNull())
+            painter.fillRect(rect(), m_backgroundColor);
+        else if (m_backgroundImage.deviceIndependentSize() == QSizeF(size()))
             painter.drawPixmap(0, 0, m_backgroundImage);
         else
             painter.drawPixmap(rect(), m_backgroundImage);
-    } else {
-        painter.fillRect(rect(), m_backgroundColor);
+        // A ticker-only update never intersects the static headings.
+        const QRegion overlay = m_ticker
+            ? QRegion(m_tickerCurrentArea.toAlignedRect()) + m_tickerHeadingArea.toAlignedRect()
+            : QRegion(m_singerArea.toAlignedRect());
+        if (!event->region().intersects(overlay))
+            return;
+        painter.setClipRegion(overlay);
     }
-    if (!m_backgroundIsVideo && !m_backgroundImage.isNull()) {
-        const QSize imageSize = m_backgroundImage.size().scaled(size(), Qt::KeepAspectRatioByExpanding);
-        QRectF target(QPointF(0, 0), QSizeF(imageSize));
-        target.moveCenter(QRectF(rect()).center());
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawPixmap(target, m_backgroundImage, m_backgroundImage.rect());
-        if (m_backgroundDimAlpha > 0)
-            painter.fillRect(rect(), QColor(0, 0, 0, m_backgroundDimAlpha));
+
+    // Composite the still background once. Over video, cache only the transparent text layer.
+    const auto ratio = devicePixelRatioF();
+    const QSize pixels(qCeil(width() * ratio), qCeil(height() * ratio));
+    if (m_staticLayer.size() != pixels || m_staticLayer.devicePixelRatio() != ratio) {
+        m_staticLayer = QPixmap(pixels);
+        m_staticLayer.setDevicePixelRatio(ratio);
+        m_staticLayer.fill(m_backgroundIsVideo ? QColor(Qt::transparent) : m_backgroundColor);
+        QPainter layer(&m_staticLayer);
+        layer.setRenderHint(QPainter::Antialiasing);
+        if (!m_backgroundIsVideo && !m_backgroundImage.isNull()) {
+            const auto imageSize = m_backgroundImage.size().scaled(size(), Qt::KeepAspectRatioByExpanding);
+            QRectF target(QPointF(0, 0), QSizeF(imageSize));
+            target.moveCenter(QRectF(rect()).center());
+            layer.setRenderHint(QPainter::SmoothPixmapTransform);
+            layer.drawPixmap(target, m_backgroundImage, m_backgroundImage.rect());
+            if (m_backgroundDimAlpha > 0)
+                layer.fillRect(rect(), QColor(0, 0, 0, m_backgroundDimAlpha));
+        }
+        if (m_ticker)
+            paintTickerHeadings(layer);
+        else
+            paintSingerList(layer);
     }
-    if (m_ticker) {
-        paintTickerHeadings(painter, *event);
-        return;
-    }
-    if (!event->region().intersects(m_singerArea.toAlignedRect()))
-        return;
+    painter.drawPixmap(0, 0, m_staticLayer);
+}
+
+void RotationDisplay::paintSingerList(QPainter &painter) const
+{
     const qreal margin = qBound(12.0, width() * 0.055, 64.0);
     QRectF content = m_singerArea;
     QFont displayFont = font();

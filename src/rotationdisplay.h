@@ -2,23 +2,19 @@
 #define ROTATIONDISPLAY_H
 
 #include "settings.h"
+#include <QCache>
 #include <QElapsedTimer>
-#include <QFutureWatcher>
 #include <QPixmap>
 #include <QPointer>
-#include <QThreadPool>
-#include <QUrl>
 #include <QVariantAnimation>
-#include <QVideoFrame>
 #include <QWidget>
 
 class QAction;
-class QBuffer;
+class BackgroundVideoOutput;
 class QLabel;
 class QPainter;
 class TableModelRotation;
 class VideoDisplay;
-class QMediaPlayer;
 class QWindow;
 
 class RotationDisplay : public QWidget
@@ -68,18 +64,11 @@ private:
     int m_backgroundDimAlpha{0};
     QString m_backgroundImagePath;
     QPixmap m_backgroundImage;
-    QVideoFrame m_pendingBackgroundFrame;
-    QThreadPool m_backgroundFramePool;
-    QFutureWatcher<QImage> m_backgroundFrameWatcher{this};
-    bool m_backgroundFramePreparing{false};
+    QPixmap m_staticLayer;
+    QCache<qsizetype, QPixmap> m_cardImages{16 * 1024 * 1024};
+    BackgroundVideoOutput *m_backgroundVideo{nullptr};
     QPixmap m_readyBackgroundFrame;
-    quint64 m_backgroundGeneration{0};
-    quint64 m_preparingBackgroundGeneration{0};
     bool m_backgroundIsVideo{false};
-    QMediaPlayer *m_backgroundPlayer{nullptr};
-    QBuffer *m_backgroundBuffer{nullptr};
-    QFutureWatcher<QByteArray> m_backgroundLoadWatcher{this};
-    QUrl m_loadingBackgroundSource;
     VideoDisplay *m_videoDisplay{nullptr};
     QLabel *m_summary{nullptr};
     class TickerStrip;
@@ -117,14 +106,12 @@ private:
     void updateContentGeometry();
     void refreshSingers();
     void updateBackgroundPlayback();
-    void setBackgroundVideoSource(const QUrl &source, QByteArray data = {});
-    void prepareBackgroundFrame();
-    void discardPendingBackgroundFrames();
     bool presentBackgroundFrame();
     void rebuildTickerCards();
     void updateTickerAnimation();
-    void paintTickerHeadings(QPainter &painter, const QPaintEvent &event) const;
-    void paintTickerCards(QPainter &painter, const QRectF &area) const;
+    void paintSingerList(QPainter &painter) const;
+    void paintTickerHeadings(QPainter &painter) const;
+    void paintTickerCards(QPainter &painter, const QRectF &area);
     void drawSingerCard(QPainter &painter, const QRectF &rect, qreal radius, qreal inset,
                         qreal numberWidth, const QString &number, const QString &name, bool first) const;
     [[nodiscard]] int maxFontPixels() const;

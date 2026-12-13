@@ -1,5 +1,6 @@
 #include "videodisplay.h"
 #include <QFileInfo>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QGraphicsDropShadowEffect>
 #include <QGraphicsPixmapItem>
 #include <QGraphicsScene>
@@ -47,6 +48,20 @@ QPixmap renderLogoWithShadow(const QPixmap &logo, const QSize &size, qreal devic
 }
 
 } // namespace
+
+QFuture<std::shared_ptr<VideoDisplayFrame>> VideoDisplayFrame::prepareCdg(
+    QThreadPool &pool, QImage image, QList<QSize> sizes, bool prescale, Qt::AspectRatioMode aspect)
+{
+    return QtConcurrent::run(&pool, [image = std::move(image), sizes = std::move(sizes), prescale, aspect] {
+        auto frame = std::make_shared<VideoDisplayFrame>(image);
+        // Allow two distinct UHD outputs plus a preview without evicting the first
+        // output before it paints. The cache allocates only the actual fitted sizes.
+        frame->m_scaled.setMaxCost(68 * 1024 * 1024);
+        for (const auto &size : sizes)
+            frame->scaled(size, prescale, aspect);
+        return frame;
+    });
+}
 
 QImage VideoDisplayFrame::scaled(const QSize &bounds, bool prescaleCdg, Qt::AspectRatioMode aspectRatio)
 {
@@ -109,7 +124,30 @@ void VideoDisplay::setBackground(const QPixmap &pixmap)
 {
     m_useDefaultBg = false;
     m_currentBg = pixmap;
+    m_staticBackground = {};
     update();
+}
+
+QImage VideoDisplay::prepareBackground(const QImage &source, QSize pixels, qreal scale, QColor color, int dim)
+{
+    if (source.isNull())
+        return QImage{};
+    QImage result(pixels, QImage::Format_RGB32);
+    if (result.isNull())
+        return result;
+    if (source.hasAlphaChannel())
+        result.fill(color.rgb());
+    {
+        QPainter painter(&result);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        QRect target(QPoint(), source.size().scaled(pixels, Qt::KeepAspectRatioByExpanding));
+        target.moveCenter(result.rect().center());
+        painter.drawImage(target, source);
+        if (dim > 0)
+            painter.fillRect(result.rect(), QColor(0, 0, 0, dim));
+    }
+    result.setDevicePixelRatio(scale);
+    return result;
 }
 
 bool VideoDisplay::isBackgroundVideo(const QString &path)
@@ -121,6 +159,8 @@ bool VideoDisplay::isBackgroundVideo(const QString &path)
 void VideoDisplay::useDefaultBackground()
 {
     m_useDefaultBg = true;
+    m_currentBg = {};
+    m_staticBackground = {};
     update();
 }
 
@@ -128,6 +168,7 @@ void VideoDisplay::setTransparentIdleBackground(bool enabled)
 {
     if (m_transparentIdleBackground == enabled)
         return;
+    m_staticBackground = {};
     m_transparentIdleBackground = enabled;
     updateBackgroundAttributes();
     update();
@@ -144,8 +185,11 @@ void VideoDisplay::setTransparentFramePadding(bool enabled)
 
 void VideoDisplay::setIdleImage(const QPixmap &image, Qt::AspectRatioMode aspectRatio)
 {
+    m_staticBackground = {};
     m_idleImage = image;
     m_idleImageAspectRatio = aspectRatio;
+    if (m_hasActiveVideo)
+        return;
     updateBackgroundAttributes();
     update();
 }
@@ -193,7 +237,11 @@ void VideoDisplay::updateFrame(const QImage &image)
 void VideoDisplay::updateSharedFrame(const std::shared_ptr<VideoDisplayFrame> &frame)
 {
     m_currentFrame = frame;
-    m_hasActiveVideo = true;
+    if (!m_hasActiveVideo) {
+        m_hasActiveVideo = true;
+        m_staticBackground = {};
+        emit activeVideoChanged();
+    }
     if (m_transparentIdleBackground || m_transparentFramePadding || !m_idleImage.isNull())
         updateBackgroundAttributes();
     update();
@@ -201,8 +249,11 @@ void VideoDisplay::updateSharedFrame(const std::shared_ptr<VideoDisplayFrame> &f
 
 void VideoDisplay::clearFrame()
 {
+    if (!m_hasActiveVideo)
+        return;
     m_currentFrame.reset();
     m_hasActiveVideo = false;
+    emit activeVideoChanged();
     if (m_transparentIdleBackground || m_transparentFramePadding || !m_idleImage.isNull())
         updateBackgroundAttributes();
     update();
@@ -228,24 +279,37 @@ void VideoDisplay::paintEvent(QPaintEvent *event)
     const bool showLogo = m_idleLogoVisible && !m_idleLogo.isNull();
     if (!m_idleImage.isNull())
     {
-        drawCenteredPixmap(painter, rect(), m_idleImage, m_idleImageAspectRatio);
+        if (m_idleImage.deviceIndependentSize() == QSizeF(size()))
+            painter.drawPixmap(0, 0, m_idleImage);
+        else
+            drawCenteredPixmap(painter, rect(), m_idleImage, m_idleImageAspectRatio);
     }
     else
     {
-        if (!m_transparentIdleBackground)
+        const bool drawDefault = m_useDefaultBg && !showLogo;
+        const bool drawImage = !m_useDefaultBg && !m_transparentIdleBackground;
+        if (drawDefault || drawImage) {
+            const auto ratio = devicePixelRatioF();
+            const QSize pixels(qCeil(width() * ratio), qCeil(height() * ratio));
+            if (m_staticBackground.size() != pixels || m_staticBackground.devicePixelRatio() != ratio) {
+                m_staticBackground = QPixmap(pixels);
+                m_staticBackground.setDevicePixelRatio(ratio);
+                m_staticBackground.fill(m_transparentIdleBackground ? Qt::transparent : Qt::black);
+                QPainter layer(&m_staticBackground);
+                if (drawDefault) {
+                    const auto logo = m_transparentIdleBackground
+                        ? QStringLiteral(":/icons/Icons/openkj-splash-logo.svg")
+                        : QStringLiteral(":/icons/Icons/okjlogo.svg");
+                    QSvgRenderer renderer(logo);
+                    renderer.setAspectRatioMode(Qt::KeepAspectRatio);
+                    renderer.render(&layer, QRectF(rect()));
+                } else {
+                    drawCenteredPixmap(layer, rect(), m_currentBg, Qt::KeepAspectRatioByExpanding);
+                }
+            }
+            painter.drawPixmap(0, 0, m_staticBackground);
+        } else if (!m_transparentIdleBackground) {
             painter.fillRect(event->rect(), Qt::black);
-        if (m_useDefaultBg && !showLogo)
-        {
-            const auto logo = m_transparentIdleBackground
-                ? QStringLiteral(":/icons/Icons/openkj-splash-logo.svg")
-                : QStringLiteral(":/icons/Icons/okjlogo.svg");
-            QSvgRenderer renderer(logo);
-            renderer.setAspectRatioMode(Qt::KeepAspectRatio);
-            renderer.render(&painter);
-        }
-        else if (!m_useDefaultBg && !m_transparentIdleBackground)
-        {
-            drawCenteredPixmap(painter, rect(), m_currentBg, Qt::KeepAspectRatioByExpanding);
         }
     }
 

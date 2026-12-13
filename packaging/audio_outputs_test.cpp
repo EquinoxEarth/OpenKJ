@@ -368,6 +368,11 @@ static void checkSharedRendering()
                                           Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     const auto scaled = frame->scaled(bounds, true);
     require(scaled == expected, "Cached CDG prescaling must match the original pixels");
+    QThreadPool pool;
+    const auto prepared = VideoDisplayFrame::prepareCdg(pool, image, {bounds, QSize(300, 400)}, true,
+                                                       Qt::KeepAspectRatio).result();
+    require(prepared->scaled(bounds, true) == expected && prepared->scaled(QSize(300, 400), true) == image,
+            "Worker-prepared frames must match the original xBRZ pixels and unscaled preview");
     require(frame->scaled(QSize(640, 700), true).cacheKey() == scaled.cacheKey(),
             "Equal fitted sizes must share the same scaled pixels");
     require(frame->scaled(bounds, false) == image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation),
@@ -425,6 +430,18 @@ static void checkBackgroundRendering()
                 still.pixelColor(still.width() - 1, still.height() - 1) == QColor(Qt::blue) &&
                 still.pixelColor(still.rect().center()) == QColor(Qt::green),
             "Still backgrounds must fill the display and crop the edges around the center");
+
+    const auto prepared = VideoDisplay::prepareBackground(background.toImage(), still.size(),
+                                                         still.devicePixelRatio());
+    require(prepared.convertToFormat(still.format()) == still, "Worker must preserve the centered background crop");
+    QSignalSpy activeChanges(&view, &VideoDisplay::activeVideoChanged);
+    view.updateFrame(still);
+    view.updateFrame(still);
+    require(activeChanges.size() == 1, "Only the first frame should suspend the idle background");
+    view.clearFrame();
+    view.clearFrame();
+    require(activeChanges.size() == 2 && view.grab().toImage() == still,
+            "Clearing playback must restore the background exactly once");
 
     view.setIdleImage(background, Qt::KeepAspectRatioByExpanding);
     require(view.grab().toImage() == still, "Background video frames must use the same crop as still images");
@@ -1246,8 +1263,10 @@ static void checkSharedVideoFrames(const QString &audioFilename, const QString &
 
     QTest::qSleep(100); // Stop with a real decoded frame pending.
     const auto beforeStop = frames.size();
-    backend.rawStop();
+    // The visible rotation view causes dispatch to start asynchronous scaling.
     QCoreApplication::sendPostedEvents(&backend, QEvent::MetaCall);
+    backend.rawStop();
+    QTest::qWait(60);
     require(frames.size() == beforeStop && !singer.hasActiveVideo() && !preview.hasActiveVideo() &&
                 !rotation.hasActiveVideo(), "Stop must clear all outputs and reject pending frames");
 

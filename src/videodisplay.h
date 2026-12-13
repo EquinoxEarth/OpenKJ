@@ -4,6 +4,8 @@
 #include "settings.h"
 #include <QWidget>
 #include <QCache>
+#include <QFuture>
+#include <QThreadPool>
 #include <QBoxLayout>
 #include <QResizeEvent>
 #include <QImage>
@@ -13,12 +15,15 @@
 #include <memory>
 #include <utility>
 
-// Shared by displays on the GUI thread for the lifetime of one decoded frame.
+// Owned exclusively by the scaling worker until publication, then shared on the GUI thread.
 class VideoDisplayFrame
 {
 public:
     explicit VideoDisplayFrame(const QImage &image) : m_image(image) {}
     [[nodiscard]] bool isCdgSized() const { return m_image.size() == QSize(300, 216); }
+    const QImage &image() const { return m_image; }
+    static QFuture<std::shared_ptr<VideoDisplayFrame>> prepareCdg(
+        QThreadPool &pool, QImage image, QList<QSize> sizes, bool prescale, Qt::AspectRatioMode aspect);
     QImage scaled(const QSize &bounds, bool prescaleCdg, Qt::AspectRatioMode aspectRatio = Qt::KeepAspectRatio);
 
 private:
@@ -34,6 +39,7 @@ class VideoDisplay : public QWidget
 private:
     Settings m_settings{this};
     QPixmap m_currentBg;
+    QPixmap m_staticBackground;
     QPixmap m_idleImage;
     QPixmap m_idleLogo;
     QPixmap m_idleLogoWithShadow;
@@ -55,6 +61,8 @@ private:
 
 public:
     explicit VideoDisplay(QWidget *parent = nullptr);
+    static QImage prepareBackground(const QImage &source, QSize pixels, qreal scale,
+                                    QColor color = Qt::black, int dim = 0);
     static bool isBackgroundVideo(const QString &path);
     [[nodiscard]] bool hasActiveVideo() const { return m_hasActiveVideo; }
     QVideoSink* videoSink() const { return m_videoSink; }
@@ -67,6 +75,7 @@ public:
     void setTransparentFramePadding(bool enabled);
 
 signals:
+    void activeVideoChanged();
     void mouseMoveEvent(QMouseEvent *event) override;
 
 public slots:

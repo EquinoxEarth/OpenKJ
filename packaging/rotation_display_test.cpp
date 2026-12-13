@@ -1,4 +1,5 @@
 #include "rotationdisplay.h"
+#include "backgroundvideo.h"
 #include "models/tablemodelrotation.h"
 #include "nightendtimecontrol.h"
 #include "videodisplay.h"
@@ -18,6 +19,7 @@
 #include <QTreeView>
 #include <QSignalSpy>
 #include <QScreen>
+#include <QSemaphore>
 #include <QScopeGuard>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -34,6 +36,7 @@
 #include <QVBoxLayout>
 #include <spdlog/sinks/null_sink.h>
 #include <algorithm>
+#include <ctime>
 
 static QList<okj::RotationSinger> singers()
 {
@@ -99,6 +102,103 @@ private slots:
     {
         Settings::setSafeStartupMode(false);
         Settings::setSkipLegacyUiRestoreOnUpgrade(false);
+    }
+
+    void displayPerformance()
+    {
+        if (!qEnvironmentVariableIsSet("OPENKJ_DISPLAY_BENCH"))
+            QSKIP("Set OPENKJ_DISPLAY_BENCH=1 to run the offscreen rendering benchmark");
+        Settings settings;
+        const auto prescale = settings.cdgPrescalingEnabled();
+        const auto aspect = settings.enforceAspectRatio();
+        const auto restore = qScopeGuard([&] {
+            settings.setCdgPrescalingEnabled(prescale);
+            settings.setEnforceAspectRatio(aspect);
+        });
+        settings.setCdgPrescalingEnabled(true);
+        settings.setEnforceAspectRatio(true);
+        TableModelRotation model;
+        model.onRotationLoaded(singers());
+        QTemporaryDir dir;
+        QImage bg(2560, 1440, QImage::Format_RGB32);
+        bg.fill(Qt::darkBlue);
+        const auto path = dir.filePath("bg.png");
+        QVERIFY(bg.save(path));
+        settings.setRotationDisplayBackgroundImage(path);
+        settings.setRotationDisplayBackgroundDimming(40);
+        settings.setRotationDisplayTicker(true);
+        RotationDisplay display(model);
+        display.resize(1920, 1080);
+        display.show();
+        auto *animation = display.findChild<QVariantAnimation *>("rotationTickerAnimation");
+        auto *strip = display.findChild<QWidget *>("rotationTickerStrip");
+        QVERIFY(animation && strip && animation->state() == QAbstractAnimation::Running);
+        animation->pause();
+        QPixmap output(display.size());
+        auto measure = [](const char *name, int n, auto fn) {
+            for (int i = 0; i < 10; ++i)
+                fn(i);
+            QElapsedTimer timer;
+            timer.start();
+            const auto cpu = std::clock();
+            for (int i = 0; i < n; ++i)
+                fn(i);
+            qInfo() << name << "ms/frame wall" << timer.nsecsElapsed() / 1e6 / n
+                    << "cpu" << 1000.0 * (std::clock() - cpu) / CLOCKS_PER_SEC / n;
+        };
+        measure("ticker", 500, [&](int i) {
+            animation->setCurrentTime(i * 16);
+            display.render(&output, QPoint(), QRegion(strip->geometry()));
+        });
+        settings.setRotationDisplayTicker(false);
+        display.applySettings();
+        measure("rotation", 100, [&](int) { display.render(&output); });
+        display.hide();
+        VideoDisplay singer, preview, rotation;
+        singer.resize(1920, 1080);
+        preview.resize(360, 240);
+        rotation.resize(1280, 720);
+        const QList<VideoDisplay *> views{&singer, &preview, &rotation};
+        for (auto *view : views)
+            view->show();
+        singer.setBackground(QPixmap::fromImage(bg));
+        measure("singer", 100, [&](int) { singer.render(&output); });
+        QImage cdg(300, 216, QImage::Format_RGB888);
+        cdg.fill(Qt::black);
+        QPainter p(&cdg);
+        p.setPen(Qt::yellow);
+        for (int i = 20; i < 216; i += 32)
+            p.drawText(25, i, "OpenKJ karaoke lyrics");
+        p.end();
+
+        // Serialize samples for consistent frame counts. Only the benchmark waits.
+        QThreadPool pool;
+        pool.setMaxThreadCount(1);
+        double gui = 0;
+        measure("cdg", 100, [&](int i) {
+            if (i == 0)
+                gui = 0;
+            cdg.setPixelColor(i, 0, Qt::red);
+            QElapsedTimer timer;
+            timer.start();
+            QList<QSize> sizes;
+            for (auto *view : views)
+                sizes.append(view->size());
+            QSemaphore done;
+            auto future = VideoDisplayFrame::prepareCdg(pool, cdg, sizes, settings.cdgPrescalingEnabled(),
+                settings.enforceAspectRatio() ? Qt::KeepAspectRatio : Qt::IgnoreAspectRatio);
+            auto completion = future.then([&](const std::shared_ptr<VideoDisplayFrame> &) { done.release(); });
+            gui += timer.nsecsElapsed() / 1e6;
+            done.acquire();
+            timer.start();
+            auto frame = future.result();
+            for (auto *view : views)
+                view->updateSharedFrame(frame);
+            for (auto *view : views)
+                view->render(&output);
+            gui += timer.nsecsElapsed() / 1e6;
+        });
+        qInfo() << "CDG GUI ms/frame" << gui / 100;
     }
 
     void nightEndTimeControlEditsAndClearsTheSessionCutoff()
@@ -1665,6 +1765,65 @@ private slots:
         QCOMPARE(animation->state(), QAbstractAnimation::Stopped);
     }
 
+    void sharedBackgroundPlayback()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("background.mp4");
+        QWidget singer, rotation;
+        singer.resize(640, 360);
+        rotation.resize(320, 240);
+        BackgroundVideoOutput first(&singer), second(&rotation);
+        first.setSource(path, BackgroundVideoOutput::Loading::Preload);
+        second.setSource(path);
+        second.setDimming(Qt::black, 128);
+        QPointer<QMediaPlayer> player = first.player();
+        QVERIFY(player);
+        QCOMPARE(second.player(), player.data());
+        first.setActive(true);
+        second.setActive(true);
+        QTRY_COMPARE(player->source(), QUrl::fromLocalFile(path));
+
+        QSignalSpy singerFrames(&first, &BackgroundVideoOutput::frameReady);
+        QSignalSpy rotationFrames(&second, &BackgroundVideoOutput::frameReady);
+        const auto send = [&](QColor color) {
+            QImage frame(160, 90, QImage::Format_RGB32);
+            frame.fill(color);
+            player->videoSink()->setVideoFrame(QVideoFrame(frame));
+        };
+        send(Qt::red);
+        QTRY_COMPARE(singerFrames.size(), 1);
+        QTRY_COMPARE(rotationFrames.size(), 1);
+        const auto original = singerFrames.takeFirst().first().value<QImage>();
+        const auto dimmed = rotationFrames.takeFirst().first().value<QImage>();
+        QCOMPARE(original.deviceIndependentSize(), QSizeF(singer.size()));
+        QCOMPARE(dimmed.deviceIndependentSize(), QSizeF(rotation.size()));
+        QCOMPARE(original.pixelColor(0, 0), QColor(Qt::red));
+        QCOMPARE(dimmed.pixelColor(0, 0), QColor(127, 0, 0));
+
+        // Detach with an image in flight. Only the remaining display may publish it.
+        send(Qt::green);
+        first.setSource(directory.filePath("different.mp4"));
+        first.setActive(true);
+        QVERIFY(first.player() != player);
+        QTRY_COMPARE(rotationFrames.size(), 1);
+        QCOMPARE(singerFrames.size(), 0);
+        QPointer<QMediaPlayer> other = first.player();
+        first.setSource(path);
+        QVERIFY(other.isNull());
+        QCOMPARE(first.player(), player.data());
+        first.setActive(true);
+        second.setActive(false);
+        send(Qt::blue);
+        QTRY_COMPARE(singerFrames.size(), 1);
+        QCOMPARE(singerFrames.first().first().value<QImage>().pixelColor(0, 0), QColor(Qt::blue));
+        QCOMPARE(rotationFrames.size(), 1);
+        second.setSource({});
+        QVERIFY(player);
+        first.setSource({});
+        QVERIFY(player.isNull());
+    }
+
     void videoBackgroundFramesDoNotAdvanceTheTicker()
     {
         if (QGuiApplication::platformName() == QStringLiteral("cocoa"))
@@ -1682,7 +1841,7 @@ private slots:
 
         auto *ticker = display.findChild<QWidget *>("rotationTickerStrip");
         auto *animation = display.findChild<QVariantAnimation *>("rotationTickerAnimation");
-        auto *player = display.findChild<QMediaPlayer *>();
+        auto *player = display.findChild<BackgroundVideoOutput *>()->player();
         QVERIFY(ticker && ticker->isVisible() && !ticker->geometry().isEmpty());
         QVERIFY(animation && player && player->videoSink());
         QTRY_COMPARE(player->source(), QUrl::fromLocalFile(settings.rotationDisplayBackgroundImage()));
@@ -1729,7 +1888,7 @@ private slots:
         display.show();
         QVERIFY(QTest::qWaitForWindowExposed(&display));
 
-        auto *player = display.findChild<QMediaPlayer *>();
+        auto *player = display.findChild<BackgroundVideoOutput *>()->player();
         QVERIFY(player && player->videoSink());
         QTRY_COMPARE(player->source(), QUrl::fromLocalFile(settings.rotationDisplayBackgroundImage()));
         const auto backgroundPixel = [&] {

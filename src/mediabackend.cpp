@@ -20,6 +20,11 @@
 MediaBackend::MediaBackend(QObject *parent, QString objectName, MediaType type)
     : QObject(parent), m_objName(objectName), m_type(type)
 {
+    m_cdgScalePool.setMaxThreadCount(1);
+    connect(&m_cdgScaleWatcher, &QFutureWatcherBase::finished, this, [this] {
+        presentVideoFrame(m_cdgScaleWatcher.future().takeResult(), m_scalingGeneration);
+    });
+
     m_loggingPrefix = "[" + objectName.toStdString() + "]";
     m_logger = spdlog::get("logger");
     if (!m_logger) {
@@ -814,17 +819,46 @@ void MediaBackend::deliverVideoFrame()
         QMutexLocker lock(&m_frameMutex);
         image = std::exchange(m_pendingFrame, {});
         generation = m_frameGeneration.load();
-        m_frameDeliveryQueued = false;
+        if (image.isNull() || m_seekPhase == SeekPhase::WaitingForPause) {
+            m_frameDeliveryQueued = false;
+            return;
+        }
     }
-    if (image.isNull() || m_seekPhase == SeekPhase::WaitingForPause)
-        return;
 
-    auto frame = std::make_shared<VideoDisplayFrame>(image);
+    if (image.size() == QSize(300, 216)) {
+        QList<QSize> sizes;
+        for (const auto &display : m_videoSinks) {
+            if (display && display->isVisible() && !display->window()->isMinimized() &&
+                !display->size().isEmpty() && !sizes.contains(display->size()))
+                sizes.append(display->size());
+        }
+        if (!sizes.isEmpty()) {
+            m_scalingGeneration = generation;
+            const auto aspect = m_settings.enforceAspectRatio() ? Qt::KeepAspectRatio : Qt::IgnoreAspectRatio;
+            m_cdgScaleWatcher.setFuture(VideoDisplayFrame::prepareCdg(
+                m_cdgScalePool, std::move(image), std::move(sizes), m_settings.cdgPrescalingEnabled(), aspect));
+            return;
+        }
+    }
+    presentVideoFrame(std::make_shared<VideoDisplayFrame>(image), generation);
+}
+
+void MediaBackend::presentVideoFrame(const std::shared_ptr<VideoDisplayFrame> &frame, quint64 generation)
+{
+    // Until the worker finishes, streaming callbacks only replace the pending image.
+    {
+        QMutexLocker lock(&m_frameMutex);
+        m_frameDeliveryQueued = !m_pendingFrame.isNull();
+        if (m_frameDeliveryQueued)
+            QMetaObject::invokeMethod(this, &MediaBackend::deliverVideoFrame, Qt::QueuedConnection);
+    }
+    if (generation != m_frameGeneration.load() || m_seekPhase == SeekPhase::WaitingForPause)
+        return;
     for (const auto &display : m_videoSinks) {
         if (display)
             display->updateSharedFrame(frame);
     }
-    emit frameReady(image, generation);
+    emit frameReady(frame->image(), generation);
 }
 
 void MediaBackend::invalidateVideoFrames(bool stopping)

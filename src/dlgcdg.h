@@ -47,7 +47,7 @@ namespace Ui {
     class DlgCdg;
 }
 
-class QMediaPlayer;
+class BackgroundVideoOutput;
 class DlgCdg : public QDialog {
 Q_OBJECT
 
@@ -65,7 +65,8 @@ private:
     MediaBackend &m_bmb;
     std::unique_ptr<TransparentWidget> m_tWidget;
     Settings m_settings;
-    QMediaPlayer *m_backgroundPlayer{nullptr};
+    BackgroundVideoOutput *m_backgroundVideo{nullptr};
+    void syncBackgroundPlayback();
 
     void makeWidescreen();
     void updateBackgroundVideo(const QString &path);

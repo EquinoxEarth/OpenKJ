@@ -2857,7 +2857,8 @@ void MainWindow::editSong(const std::shared_ptr<okj::KaraokeSong>& song) {
         }
     }
 
-    const auto error = okj::saveSongEdit(m_database, songId, originalPath, edit);
+    bool historyConflict = false;
+    const auto error = okj::saveSongEdit(m_database, songId, originalPath, edit, nullptr, &historyConflict);
     if (!error.isEmpty()) {
         m_logger->error("{} Song edit failed: {}", m_loggingPrefix, error.toStdString());
         QMessageBox message(QMessageBox::Warning, tr("Song edit failed"), tr("Could not save the song edit."),
@@ -2875,7 +2876,11 @@ void MainWindow::editSong(const std::shared_ptr<okj::KaraokeSong>& song) {
         m_rotModel.loadData();
         m_historySongsModel.loadSinger(m_historySongsModel.currentSingerName());
     }
-    QMessageBox::information(this, tr("Edit successful"), tr("The song edit was saved."));
+    QString message = tr("The song edit was saved.");
+    if (historyConflict)
+        message += tr("\n\nSome singers already had history under the new filename. "
+                      "Their earlier entries still use the old filename to preserve saved keys and play counts.");
+    QMessageBox::information(this, tr("Edit successful"), message);
 }
 
 void MainWindow::markSongBad(const std::shared_ptr<okj::KaraokeSong>& song) {

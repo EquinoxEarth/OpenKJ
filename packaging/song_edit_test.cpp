@@ -120,6 +120,38 @@ private slots:
         verifyRecord(path("New Track.zip"), "New Title", "New Track.zip");
     }
 
+    void renameKeepsConflictingHistorySeparatePerSinger()
+    {
+        const auto oldPath = path("Old Track.zip");
+        const auto newPath = path("New Track.zip");
+        QVERIFY(writeFile(oldPath, "song"));
+        addSong(oldPath);
+        QSqlQuery query(m_database);
+        QVERIFY(query.prepare("INSERT INTO historySongs (historySinger, filepath, plays, keychange) "
+                              "VALUES (1, ?, 5, 2), (2, ?, 7, -1)"));
+        query.addBindValue(newPath);
+        query.addBindValue(oldPath);
+        QVERIFY(query.exec());
+
+        bool conflict = false;
+        const auto error = okj::saveSongEdit(m_database, 42, oldPath, m_edit, nullptr, &conflict);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(conflict);
+        QCOMPARE(contents(newPath), QByteArray("song"));
+        QVERIFY(query.exec("SELECT historySinger, filepath, plays, keychange FROM historySongs ORDER BY id"));
+        const auto check = [&](int singer, const QString &file, int plays, int key) {
+            QVERIFY(query.next());
+            QCOMPARE(query.value(0).toInt(), singer);
+            QCOMPARE(query.value(1).toString(), file);
+            QCOMPARE(query.value(2).toInt(), plays);
+            QCOMPARE(query.value(3).toInt(), key);
+        };
+        check(1, oldPath, 9, -3);
+        check(1, newPath, 5, 2);
+        check(2, newPath, 7, -1);
+        QVERIFY(!query.next());
+    }
+
     void renamesPairAndPreservesExtensions()
     {
         addPair();
@@ -226,6 +258,36 @@ private slots:
         QCOMPARE(contents(path("Old Track.CDG")), QByteArray("unrelated file at original location"));
         QCOMPARE(contents(path("Old Track.MP3")), QByteArray("audio"));
         verifyRecord(path("Old Track.CDG"), "Title", "original filename field");
+    }
+
+    void removalCompactsOnlyAffectedQueuesAtomically()
+    {
+        const auto file = path("Removed.zip");
+        QVERIFY(writeFile(file, "song"));
+        addSong(file);
+        exec("INSERT INTO dbSongs (songid, path) VALUES (10, '/one'), (11, '/two')");
+        exec("INSERT INTO queueSongs (singer, song, position) VALUES "
+             "(1, 42, 0), (1, 11, 2), (1, 10, 1), (2, 11, 0), (2, 42, 1), (2, 10, 2), (3, 10, 4)");
+        const auto queues = [&] {
+            QSqlQuery query("SELECT singer, song, position FROM queueSongs ORDER BY singer, position", m_database);
+            QStringList rows;
+            while (query.next())
+                rows << query.value(0).toString() + "/" + query.value(1).toString() + "/" + query.value(2).toString();
+            return rows;
+        };
+        const auto before = queues();
+        exec("CREATE TRIGGER fail_position BEFORE UPDATE OF position ON queueSongs "
+             "BEGIN SELECT RAISE(ABORT, 'position failure'); END");
+        const auto paths = okj::songRemovalPaths(file);
+        const auto failed = okj::removeSongFiles(m_database, 42, file, paths);
+        QVERIFY(failed.error.contains("position failure"));
+        QCOMPARE(queues(), before);
+        QCOMPARE(contents(file), QByteArray("song"));
+        exec("DROP TRIGGER fail_position");
+
+        const auto result = okj::removeSongFiles(m_database, 42, file, paths);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(queues(), QStringList({"1/10/0", "1/11/1", "2/11/0", "2/10/1", "3/10/4"}));
     }
 
     void removesOnlyPlaybackCompanionAndPreservesHistory()

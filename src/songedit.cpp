@@ -1,4 +1,5 @@
 #include "songedit.h"
+#include "libraryupdatesql.h"
 #include "okjutil.h"
 
 #include <QCoreApplication>
@@ -10,6 +11,7 @@
 #include <QSqlQuery>
 #include <QStringList>
 #include <QUuid>
+#include <utility>
 
 namespace {
 
@@ -54,7 +56,7 @@ QString pathWithDirectoryEntrySpelling(const QFileInfo &file)
 } // namespace
 
 QString okj::saveSongEdit(QSqlDatabase &database, int songId, const QString &oldPath,
-                          const SongEdit &edit, SongFileRename renameFile)
+                          const SongEdit &edit, SongFileRename renameFile, bool *historyConflict)
 {
     const auto tr = [](const char *message) { return QCoreApplication::translate("MainWindow", message); };
     if (!renameFile)
@@ -142,12 +144,21 @@ QString okj::saveSongEdit(QSqlDatabase &database, int songId, const QString &old
     if (query.numRowsAffected() != 1)
         return fail(tr("The library entry changed while the edit was open. Reopen the song and try again."));
 
+    bool conflict = false;
     if (pathChanged) {
-        if (!query.prepare("UPDATE historySongs SET filepath = ? WHERE filepath = ?"))
+        if (!query.prepare(librarySql::relinkHistory))
             return fail(query.lastError().text());
-        query.addBindValue(newPath);
-        query.addBindValue(oldPath);
+        query.bindValue(":newpath", newPath);
+        query.bindValue(":oldpath", oldPath);
         if (!query.exec())
+            return fail(query.lastError().text());
+        if (!query.prepare(librarySql::remainingHistory))
+            return fail(query.lastError().text());
+        query.bindValue(":oldpath", oldPath);
+        if (!query.exec())
+            return fail(query.lastError().text());
+        conflict = query.next();
+        if (query.lastError().isValid())
             return fail(query.lastError().text());
     }
     query.finish();
@@ -170,6 +181,8 @@ QString okj::saveSongEdit(QSqlDatabase &database, int songId, const QString &old
 
     if (!database.commit())
         return fail(database.lastError().text());
+    if (historyConflict)
+        *historyConflict = conflict;
     return {};
 }
 
@@ -222,12 +235,34 @@ okj::SongRemovalResult okj::removeSongFiles(QSqlDatabase &database, int songId, 
         return fail(query.lastError().text());
     if (query.numRowsAffected() != 1)
         return fail(tr("The library entry changed while the removal dialog was open."));
+    // The library deletion holds the write lock until the file moves and queue edits commit.
+    if (!query.prepare("SELECT DISTINCT singer FROM queueSongs WHERE song = ?"))
+        return fail(query.lastError().text());
+    query.addBindValue(songId);
+    if (!query.exec())
+        return fail(query.lastError().text());
+    QList<QVariant> affectedSingers;
+    while (query.next())
+        affectedSingers.append(query.value(0));
+    if (query.lastError().isValid())
+        return fail(query.lastError().text());
+    query.finish();
+
     for (const auto *sql : {"DELETE FROM queueSongs WHERE song = ?", "DELETE FROM regularSongs WHERE songid = ?"}) {
         if (!query.prepare(sql))
             return fail(query.lastError().text());
         query.addBindValue(songId);
         if (!query.exec())
             return fail(query.lastError().text());
+    }
+    if (!affectedSingers.isEmpty()) {
+        if (!query.prepare(librarySql::compactQueue))
+            return fail(query.lastError().text());
+        for (const auto &singer : std::as_const(affectedSingers)) {
+            query.bindValue(":singer", singer);
+            if (!query.exec())
+                return fail(query.lastError().text());
+        }
     }
     query.finish();
 

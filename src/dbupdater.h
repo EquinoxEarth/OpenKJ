@@ -83,7 +83,6 @@ private:
         QList<QByteArray> m_karaokeFilesOnDisk;
         QList<QByteArray> m_audioFilesOnDisk;
         int m_i_kar{-1};
-        int m_i_aud{0};
 
     public:
         bool IsValid{false};
@@ -91,7 +90,7 @@ private:
         explicit DiskEnumerator(DbUpdater& parent) : m_parent(parent) { reset(); }
         bool findKaraokeFilesOnDisk();
         void readNextDiskFile();
-        void reset() { m_i_kar = -1; m_i_aud = 0; IsValid = false; }
+        void reset() { m_i_kar = -1; IsValid = false; }
     };
 
     class DbEnumerator

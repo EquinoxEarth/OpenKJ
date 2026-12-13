@@ -19,7 +19,7 @@ struct SongEdit {
 using SongFileRename = QString (*)(const QString &source, const QString &destination);
 
 QString saveSongEdit(QSqlDatabase &database, int songId, const QString &oldPath,
-                     const SongEdit &edit, SongFileRename renameFile = nullptr);
+                     const SongEdit &edit, SongFileRename renameFile = nullptr, bool *historyConflict = nullptr);
 
 QStringList songRemovalPaths(const QString &path);
 

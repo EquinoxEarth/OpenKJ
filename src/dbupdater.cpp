@@ -1,5 +1,6 @@
 #define SQL(...) #__VA_ARGS__
 #include "dbupdater.h"
+#include "libraryupdatesql.h"
 #include <array>
 #include <QSqlQuery>
 #include <QElapsedTimer>
@@ -450,15 +451,7 @@ bool DbUpdater::removeOrphanedQueueAndRegularSongs()
 
     if (affectedSingers.isEmpty())
         return true;
-    // Queue moves and direct appends use zero-based positions.
-    if (!query.prepare(R"SQL(
-        WITH remaining AS (
-            SELECT qsongid, ROW_NUMBER() OVER (ORDER BY position, qsongid) - 1 AS newPosition
-            FROM queueSongs WHERE singer IS :singer
-        )
-        UPDATE queueSongs SET position = remaining.newPosition FROM remaining
-        WHERE queueSongs.qsongid = remaining.qsongid AND queueSongs.position IS NOT remaining.newPosition
-    )SQL"))
+    if (!query.prepare(okj::librarySql::compactQueue))
         return reportSqlError(query.lastError());
     for (const auto &singer : affectedSingers) {
         if (cancelled())
@@ -531,41 +524,20 @@ bool DbUpdater::DiskEnumerator::findKaraokeFilesOnDisk() {
 
 void DbUpdater::DiskEnumerator::readNextDiskFile()
 {
-    bool invalid_file_found;
-    do {
-        m_i_kar++;
-        CurrentFile = m_i_kar < m_karaokeFilesOnDisk.size() ? m_karaokeFilesOnDisk.at(m_i_kar) : QByteArray();
-
-        if (!CurrentFile.isNull() && QByteArrayView(CurrentFile).last(4).compare(".cdg", Qt::CaseInsensitive) == 0) {
-
-            // File type is "cdg" and is only valid if there is an audio file with the same filename.
-            // Look for an entry with the same filename in the list of audio files.
-            invalid_file_found = true;
-            const QByteArrayView disk_path_without_ext = QByteArrayView(CurrentFile).left(CurrentFile.length() - 4);
-
-            while (m_i_aud < m_audioFilesOnDisk.size()) {
-                int comp_result_audio = disk_path_without_ext.compare(m_audioFilesOnDisk.at(m_i_aud));
-                if (comp_result_audio == 0) {
-                    // match found!
-                    invalid_file_found = false;
-                    m_i_aud++;
-                    break;
-                }
-                if (comp_result_audio < 0) {
-                    // no match found...
-                    break;
-                }
-
-                // keep looking - advance to the next audio file in the list
-                m_i_aud++;
-            }
+    IsValid = false;
+    while (!m_parent.cancelled() && ++m_i_kar < m_karaokeFilesOnDisk.size()) {
+        CurrentFile = m_karaokeFilesOnDisk.at(m_i_kar);
+        const QByteArrayView path(CurrentFile);
+        if (path.last(4).compare(".cdg", Qt::CaseInsensitive) == 0) {
+            // "Song (Live).cdg" sorts before "Song.cdg", but their stems sort in reverse.
+            const auto stem = path.chopped(4);
+            if (!std::binary_search(m_audioFilesOnDisk.cbegin(), m_audioFilesOnDisk.cend(), stem))
+                continue;
         }
-        else {
-            invalid_file_found = false;
-        }
-
-    } while (invalid_file_found && !m_parent.cancelled());
-    IsValid = !CurrentFile.isNull();
+        IsValid = true;
+        return;
+    }
+    CurrentFile.clear();
 }
 
 bool DbUpdater::DbEnumerator::prepareQuery(bool limitToPaths)
@@ -662,21 +634,9 @@ bool DbUpdater::fixMissingFiles(QVector<DbSongRecord> &missing, const QList<Impo
         return reportSqlError(query.lastError());
 
     QSqlQuery relinkHistory(m_db), remainingHistory(m_db);
-    // A singer can have distinct saved keys and counts at both paths. Leave
-    // both rows intact in that case. Playback updates history per singer/path.
-    if (!relinkHistory.prepare(R"SQL(
-        UPDATE historySongs SET filepath = :newpath
-        WHERE id IN (
-            SELECT source.id FROM historySongs AS source
-            WHERE source.filepath = :oldpath
-              AND NOT EXISTS (
-                  SELECT 1 FROM historySongs AS destination
-                  WHERE destination.filepath = :newpath AND destination.historySinger = source.historySinger
-              )
-        )
-    )SQL"))
+    if (!relinkHistory.prepare(okj::librarySql::relinkHistory))
         return reportSqlError(relinkHistory.lastError());
-    if (!remainingHistory.prepare("SELECT 1 FROM historySongs WHERE filepath = :oldpath LIMIT 1"))
+    if (!remainingHistory.prepare(okj::librarySql::remainingHistory))
         return reportSqlError(remainingHistory.lastError());
 
     QList<DbSongRecord> unmatched;

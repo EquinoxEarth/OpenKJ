@@ -135,6 +135,33 @@ private slots:
         QVERIFY(regulars.next());
         QCOMPARE(regulars.value(0).toInt(), 2);
     }
+    void cdgPairsWithSharedTitlePrefix()
+    {
+        const auto source = folder("shared-prefix");
+        touch(source + "/Song.cdg");
+        touch(source + "/Song.mp3");
+        touch(source + "/Song (Live).CDG");
+        touch(source + "/Song (Live).MP3");
+        touch(source + "/Song (Solo).cdg"); // No matching audio.
+        const auto scan = [&] {
+            return DbUpdater::scanAsync(database.databaseName(), {source},
+                DbUpdater::PrepareForRemovalOfMissing, std::make_shared<DbUpdater::ScanState>()).result();
+        };
+        const auto initial = scan();
+        QVERIFY2(initial.success, qPrintable(initial.errors.join("\n")));
+        const auto imported = ids();
+        QCOMPARE(imported.size(), 2);
+        const auto rescan = scan();
+        QVERIFY2(rescan.success, qPrintable(rescan.errors.join("\n")));
+        QVERIFY(rescan.missing.isEmpty());
+        QCOMPARE(ids(), imported);
+        QVERIFY(QFile::remove(source + "/Song.mp3"));
+        const auto missing = scan();
+        QVERIFY(missing.success);
+        QCOMPARE(missing.missing.size(), 1);
+        QCOMPARE(missing.missing.first().path, source + "/Song.cdg");
+    }
+
     void unchangedUnicodePathsPreserveEditedTitle()
     {
         const auto source = folder("unicode-rescan");

@@ -272,6 +272,44 @@ private slots:
         QCOMPARE(value(QString("SELECT singer FROM queuesongs WHERE qsongid = %1").arg(added)).toInt(), 2);
         QCOMPARE(value(QString("SELECT keychg FROM queuesongs WHERE qsongid = %1").arg(added)).toInt(), -1);
     }
+    void directAddRejectsStaleSelection_data()
+    {
+        QTest::addColumn<bool>("cacheSong");
+        QTest::addColumn<QString>("change");
+        const QString deleteSong = "DELETE FROM dbSongs WHERE songid = 1";
+        QTest::newRow("deleted-song-cached") << true << deleteSong;
+        QTest::newRow("deleted-song-uncached") << false << deleteSong;
+        QTest::newRow("deleted-singer") << true << QString("DELETE FROM rotationSingers WHERE singerid = 2");
+        QTest::newRow("moved-song") << true << QString("UPDATE dbSongs SET path = '/new' WHERE songid = 1");
+    }
+
+    void directAddRejectsStaleSelection()
+    {
+        QFETCH(bool, cacheSong);
+        QFETCH(QString, change);
+        queue->loadSinger(2);
+        deliver(0);
+        if (cacheSong)
+            QVERIFY(library->refreshSong(1));
+        exec(change);
+
+        QSignalSpy errors(queue.get(), &TableModelQueueSongs::databaseWriteError);
+        QSignalSpy changes(queue.get(), &TableModelQueueSongs::queueModified);
+        QSignalSpy commits(queue.get(), &TableModelQueueSongs::requestCommitQueue);
+        QSignalSpy keys(queue.get(), &TableModelQueueSongs::requestSetQueueSongKey);
+        queue->songAddSlot(1, 2, -3);
+        QCOMPARE(errors.size(), 1);
+        QMimeData drop;
+        drop.setData("integer/songid", "1");
+        QVERIFY(!queue->dropMimeData(&drop, Qt::CopyAction, 0, 0, {}));
+        QCOMPARE(errors.size(), 2);
+        QCOMPARE(changes.size(), 0);
+        QCOMPARE(commits.size(), 0);
+        QCOMPARE(keys.size(), 0);
+        QCOMPARE(queue->rowCount(), 2);
+        QCOMPARE(value("SELECT COUNT(*) FROM queueSongs WHERE singer = 2 AND song = 1").toInt(), 0);
+    }
+
     void appendUsesSavedPositionBeforeCleanupReload()
     {
         queue->loadSinger(2);

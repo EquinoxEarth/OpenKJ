@@ -2,6 +2,15 @@
 
 namespace okj::librarySql {
 
+// Validate both references and choose the saved append position in the same statement.
+inline constexpr char appendQueueSong[] = R"SQL(
+    INSERT INTO queueSongs (singer, song, artist, title, discid, path, keychg, played, position)
+    SELECT :singerId, songid, songid, songid, songid, songid, :key, 0,
+           (SELECT COALESCE(MAX(position), -1) + 1 FROM queueSongs WHERE singer = :singerId)
+    FROM dbSongs WHERE songid = :songId
+      AND EXISTS (SELECT 1 FROM rotationSingers WHERE singerid = :singerId)
+)SQL";
+
 // Queue moves use zero-based positions. Preserve playback order for ties.
 inline constexpr char compactQueue[] = R"SQL(
     WITH remaining AS (

@@ -60,7 +60,7 @@ public:
     void move(int oldPosition, int newPosition);
     void moveSongId(int songId, int newPosition);
     int add(int songId);
-    void insert(int songId, int position);
+    bool insert(int songId, int position);
     void remove(int songId);
     void setKey(int songId, int semitones);
     void setPlayed(int qSongId, bool played = true);

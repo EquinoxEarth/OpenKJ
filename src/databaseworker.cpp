@@ -1,6 +1,7 @@
 #include "databaseworker.h"
 #include "analytics.h"
 #include "historysingerlookup.h"
+#include "libraryupdatesql.h"
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QSqlRecord>
@@ -376,14 +377,9 @@ void DatabaseWorker::clearRotation()
 bool DatabaseWorker::addSongToQueue(int singerId, int songId, int keyChange)
 {
     if (!write(singerId, [&] {
-        // Use the destination queue's persisted order, independent of which singer
-        // is currently displayed. Compute the append position in the same statement.
         QSqlQuery query(m_db);
-        query.prepare("INSERT INTO queuesongs (singer, song, artist, title, discid, path, keychg, played, position) "
-                      "SELECT :singerId, songid, songid, songid, songid, songid, :key, 0, "
-                      "(SELECT COALESCE(MAX(position), -1) + 1 FROM queuesongs WHERE singer = :singerId) "
-                      "FROM dbSongs WHERE songid = :songId "
-                      "AND EXISTS (SELECT 1 FROM rotationSingers WHERE singerid = :singerId)");
+        if (!query.prepare(okj::librarySql::appendQueueSong))
+            throw std::runtime_error(query.lastError().text().toStdString());
         query.bindValue(":singerId", singerId);
         query.bindValue(":songId", songId);
         query.bindValue(":key", keyChange);

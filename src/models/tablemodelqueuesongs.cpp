@@ -1,4 +1,5 @@
 #include "tablemodelqueuesongs.h"
+#include "libraryupdatesql.h"
 
 #include <QSqlQuery>
 #include <QSqlError>
@@ -223,21 +224,27 @@ void TableModelQueueSongs::moveSongId(const int songId, const int newPosition) {
 int TableModelQueueSongs::add(const int songId) {
     if (!isQueueReady())
         return -1;
-    okj::KaraokeSong ksong = m_karaokeSongsModel.getSong(songId);
+    const auto fail = [this](const QString &message) {
+        m_logger->error("{} Queue insertion failed: {}", m_loggingPrefix, message.toStdString());
+        emit databaseWriteError(message);
+        return -1;
+    };
+    const auto ksong = m_karaokeSongsModel.findSongById(songId);
+    if (!ksong)
+        return fail(tr("The song is no longer in the library."));
+
+    // A rescan can commit before the UI reloads. Never publish a cached path that has changed.
     QSqlQuery query;
-    // Cleanup may have committed before the GUI reloads this queue.
-    query.prepare("INSERT INTO queuesongs (singer,song,artist,title,discid,path,keychg,played,position) "
-                  "VALUES (:singerId,:songId,:songId,:songId,:songId,:songId,:key,:played,"
-                  "(SELECT COALESCE(MAX(position), -1) + 1 FROM queuesongs WHERE singer = :singerId))");
+    if (!query.prepare(QString::fromLatin1(okj::librarySql::appendQueueSong) + " AND path = :path"))
+        return fail(query.lastError().text());
     query.bindValue(":singerId", m_curSingerId);
     query.bindValue(":songId", songId);
     query.bindValue(":key", 0);
-    query.bindValue(":played", false);
-    if (!query.exec()) {
-        m_logger->error("{} Queue insertion failed: {}", m_loggingPrefix, query.lastError().text().toStdString());
-        emit databaseWriteError(query.lastError().text());
-        return -1;
-    }
+    query.bindValue(":path", ksong->path);
+    if (!query.exec())
+        return fail(query.lastError().text());
+    if (query.numRowsAffected() != 1)
+        return fail(tr("The singer or song changed. Refresh the selection and try again."));
     auto queueSongId = query.lastInsertId().toInt();
     emit layoutAboutToBeChanged();
     m_songs.emplace_back(okj::QueueSong{
@@ -247,11 +254,11 @@ int TableModelQueueSongs::add(const int songId) {
             false,
             0,
             (int) m_songs.size(),
-            ksong.artist,
-            ksong.title,
-            ksong.songid,
-            ksong.duration,
-            ksong.path
+            ksong->artist,
+            ksong->title,
+            ksong->songid,
+            ksong->duration,
+            ksong->path
     });
     m_expectedState.append(m_songs.back());
     emit layoutChanged();
@@ -259,12 +266,11 @@ int TableModelQueueSongs::add(const int songId) {
     return queueSongId;
 }
 
-void TableModelQueueSongs::insert(const int songId, const int position) {
-    if (!isQueueReady())
-        return;
+bool TableModelQueueSongs::insert(const int songId, const int position) {
     if (add(songId) < 0)
-        return;
+        return false;
     move(static_cast<int>(m_songs.size()) - 1, position);
+    return true;
 }
 
 void TableModelQueueSongs::remove(const int songId) {
@@ -354,8 +360,8 @@ void TableModelQueueSongs::songAddSlot(int songId, int singerId, int keyChg) {
     if (singerId < 0)
         return;
     if (singerId == m_curSingerId && isQueueReady()) {
-        int queueSongId = add(songId);
-        setKey(queueSongId, keyChg);
+        if (const int queueSongId = add(songId); queueSongId >= 0)
+            setKey(queueSongId, keyChg);
     } else {
         appendSongForSinger(songId, singerId, keyChg);
     }
@@ -461,7 +467,8 @@ bool TableModelQueueSongs::dropMimeData(const QMimeData *data, Qt::DropAction ac
         int songid;
         QByteArray bytedata = data->data("integer/songid");
         songid = QString(bytedata.data()).toInt();
-        insert(songid, static_cast<int>(dropRow));
+        if (!insert(songid, static_cast<int>(dropRow)))
+            return false;
         commitChanges();
         return true;
     } else if (data->hasFormat("text/uri-list")) {

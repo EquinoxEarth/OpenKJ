@@ -820,7 +820,7 @@ void MainWindow::setupConnections() {
         m_historyRefreshPending = true;
         databaseUpdated();
     });
-    connect(dbDialog.get(), &DlgDatabase::missingFilesRemoved, this, [this] {
+    connect(dbDialog.get(), &DlgDatabase::queueMediaChanged, this, [this] {
         if (m_qModel.getSingerId() >= 0)
             m_qModel.loadSinger(m_qModel.getSingerId());
         m_rotModel.loadData();

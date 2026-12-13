@@ -108,6 +108,7 @@ QFuture<DbUpdater::ScanResult> runScanJob(const QString &databasePath,
         result.cancelled = !result.success && state->cancelled.load();
         result.errors = updater.getErrors();
         result.missing = updater.missingFiles();
+        result.filesMoved = updater.filesMoved();
         return result;
     });
 }
@@ -135,6 +136,7 @@ bool DbUpdater::process(const QList<QString> &paths, ProcessingOptions options)
 {
     m_errors.clear();
     m_missingFiles.clear();
+    m_filesMoved = false;
     if (cancelled())
         return false;
     if (paths.isEmpty())
@@ -243,6 +245,7 @@ bool DbUpdater::process(const QList<QString> &paths, ProcessingOptions options)
         if (!m_db.commit())
             return reportSqlError(m_db.lastError());
         rollback.dismiss();
+        m_filesMoved = !moved.isEmpty();
     }
 
     if (options.testFlag(PrepareForRemovalOfMissing)) {

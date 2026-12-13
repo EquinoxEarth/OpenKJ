@@ -149,11 +149,13 @@ private slots:
         };
         const auto initial = scan();
         QVERIFY2(initial.success, qPrintable(initial.errors.join("\n")));
+        QVERIFY(!initial.filesMoved);
         const auto imported = ids();
         QCOMPARE(imported.size(), 2);
         const auto rescan = scan();
         QVERIFY2(rescan.success, qPrintable(rescan.errors.join("\n")));
         QVERIFY(rescan.missing.isEmpty());
+        QVERIFY(!rescan.filesMoved);
         QCOMPARE(ids(), imported);
         QVERIFY(QFile::remove(source + "/Song.mp3"));
         const auto missing = scan();
@@ -255,6 +257,8 @@ private slots:
             std::make_shared<DbUpdater::ScanState>()).result();
         QVERIFY2(result.success, qPrintable(result.errors.join("\n")));
         QVERIFY(result.missing.isEmpty());
+
+        QVERIFY(result.filesMoved);
 
         // History-to-Queue resolves the history path to the library's numeric song ID.
         QSqlQuery query(database);
@@ -429,6 +433,7 @@ private slots:
              "ELSE RAISE(ABORT, 'expected history to relink before imports') END; END");
         QVERIFY(!updater.process({source}, DbUpdater::FixMovedFiles | DbUpdater::PrepareForRemovalOfMissing));
         QVERIFY(updater.getErrors().join(" ").contains("rejected after history relink"));
+        QVERIFY(!updater.filesMoved());
         QCOMPARE(updater.missingFilesCount(), 0);
         QCOMPARE(ids(), QList<int>{9});
         QSqlQuery query("SELECT path FROM dbsongs WHERE songid = 9", database);

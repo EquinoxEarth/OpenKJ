@@ -78,7 +78,7 @@ public:
 signals:
     void databaseAboutToUpdate();
     void databaseUpdateComplete();
-    void missingFilesRemoved();
+    void queueMediaChanged();
     void databaseCleared();
     void databaseSongAdded();
     void songChanged(int songId);

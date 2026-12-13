@@ -43,6 +43,7 @@ public:
     struct ScanResult {
         bool success{false};
         bool cancelled{false};
+        bool filesMoved{false};
         QStringList errors;
         QList<MissingFile> missing;
     };
@@ -121,6 +122,7 @@ private:
     QStringList m_paths;
     QStringList m_errors;
     QList<MissingFile> m_missingFiles;
+    bool m_filesMoved{false};
     QElapsedTimer m_guiUpdateTimer;
 
     void setPaths(const QList<QString> &paths);
@@ -155,6 +157,7 @@ public:
     QStringList getErrors();
     bool process(const QList<QString> &paths, ProcessingOptions options);
     bool addFilesToDatabase(const QList<QString> &files);
+    bool filesMoved() const { return m_filesMoved; }
     int missingFilesCount();
     bool removeMissingFilesFromDatabase();
     bool removeMissingFilesFromDatabase(const QList<MissingFile> &files, const QStringList &paths);

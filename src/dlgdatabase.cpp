@@ -265,6 +265,10 @@ void DlgDatabase::scanFinished()
     m_scanProgressTimer.stop();
     dbUpdateDlg->hide();
 
+    // Verified moves are already committed, even if the host declines a later cleanup.
+    if (result.success && (result.filesMoved || m_removingMissing))
+        emit queueMediaChanged();
+
     if (m_manualScan && result.success && !result.missing.isEmpty() && !m_scanState->cancelled.load()) {
         m_scanWarnings = result.errors;
         confirmMissingFiles(result.missing);
@@ -302,8 +306,6 @@ void DlgDatabase::confirmMissingFiles(const QList<DbUpdater::MissingFile> &files
 
 void DlgDatabase::finishScan(const DbUpdater::ScanResult &result)
 {
-    if (m_removingMissing && result.success)
-        emit missingFilesRemoved();
     if (result.success || m_removingMissing)
         emit databaseUpdateComplete();
 

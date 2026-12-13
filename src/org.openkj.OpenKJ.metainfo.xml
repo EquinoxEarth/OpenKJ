@@ -32,6 +32,11 @@
         <binary>openkj</binary>
     </provides>
     <releases>
+        <release version="4.2.0" date="2026-12-13" type="stable">
+            <description>
+                <p>Customize the Rotation Display ticker and idle logo. Up Next respects the end-of-night cutoff and skips the current singer during playback. Library rescans and file moves better preserve song edits, queue order and singer history.</p>
+            </description>
+        </release>
         <release version="4.1.1" date="2026-12-07" type="stable">
             <description>
                 <p>The update checker recognizes both current and future release package filenames.</p>

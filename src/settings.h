@@ -172,6 +172,7 @@ public:
     [[nodiscard]] bool rotationDisplayIdleLogoShadow() const;
     void setRotationDisplayIdleLogoShadow(bool enabled);
     void saveWindowState(QWidget *window);
+    void applyMainWindowDefaults(QWidget *window, QSplitter *rotation, QSplitter *databaseQueue);
     void restoreWindowState(QWidget *window);
     void saveColumnWidths(QTreeView *treeView);
     void saveColumnWidths(QTableView *tableView);

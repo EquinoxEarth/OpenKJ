@@ -718,6 +718,7 @@ void MainWindow::loadSettings() {
     m_mediaBackendBm.setBreakMusicCrossfadeSeconds(m_settings.breakMusicCrossfadeSeconds());
     m_settings.restoreWindowState(requestsDialog.get());
     m_settings.restoreWindowState(dbDialog.get());
+    m_settings.applyMainWindowDefaults(this, ui->splitter_3, ui->splitter);
     m_settings.restoreSplitterState(ui->splitter);
     m_settings.restoreSplitterState(ui->splitter_2);
     m_settings.restoreSplitterState(ui->splitterBm);

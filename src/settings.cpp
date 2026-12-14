@@ -701,6 +701,23 @@ void Settings::saveWindowState(QWidget *window)
     settings->endGroup();
 }
 
+void Settings::applyMainWindowDefaults(QWidget *window, QSplitter *rotation, QSplitter *databaseQueue)
+{
+    settings->beginGroup(window->objectName());
+    const bool hasGeometry = settings->contains("geometry") ||
+                             (settings->contains("size") && settings->contains("pos"));
+    settings->endGroup();
+    if (!hasGeometry)
+        window->setWindowState(window->windowState() | Qt::WindowMaximized);
+
+    // Positive sizes keep Rotation visible. Qt clamps it to its minimum and
+    // distributes the remaining space as the maximized window is laid out.
+    if (!settings->contains(rotation->objectName() + "/splitterState"))
+        rotation->setSizes({1, QWIDGETSIZE_MAX});
+    if (!settings->contains(databaseQueue->objectName() + "/splitterState"))
+        databaseQueue->setSizes({QWIDGETSIZE_MAX, QWIDGETSIZE_MAX});
+}
+
 void Settings::restoreWindowState(QWidget *window)
 {
     if (skipLegacyUiRestore())
@@ -940,7 +957,7 @@ void Settings::setShowMainWindowNowPlaying(const bool &show)
 
 int Settings::mainWindowVideoSize()
 {
-    return settings->value("mainWindowVideoSize", 0).toInt();
+    return settings->value("mainWindowVideoSize", Settings::Small).toInt();
 }
 
 void Settings::setMainWindowVideoSize(const Settings::PreviewSize &size)

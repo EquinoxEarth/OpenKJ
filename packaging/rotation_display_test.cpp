@@ -721,6 +721,65 @@ private slots:
         }
     }
 
+    void firstLaunchMainWindowLayout()
+    {
+        Settings settings;
+        auto *storage = settings.findChild<QSettings *>();
+        const auto savedVideoSize = storage->value("mainWindowVideoSize");
+        const auto clearLayout = [&] {
+            storage->remove("layoutTestWindow");
+            storage->remove("layoutTestRotation");
+            storage->remove("layoutTestQueue");
+            storage->remove("mainWindowVideoSize");
+        };
+        const auto restore = qScopeGuard([&] {
+            clearLayout();
+            if (savedVideoSize.isValid())
+                storage->setValue("mainWindowVideoSize", savedVideoSize);
+        });
+        clearLayout();
+
+        QMainWindow window;
+        window.setObjectName("layoutTestWindow");
+        QSplitter rotation;
+        window.setCentralWidget(&rotation);
+        rotation.setObjectName("layoutTestRotation");
+        rotation.addWidget(new QWidget);
+        rotation.widget(0)->setMinimumWidth(180);
+        QSplitter panes(Qt::Vertical);
+        rotation.addWidget(&panes);
+        panes.setObjectName("layoutTestQueue");
+        panes.addWidget(new QWidget);
+        panes.addWidget(new QWidget);
+        panes.widget(0)->setMinimumHeight(120);
+        panes.widget(1)->setMinimumHeight(80);
+
+        Settings::setSkipLegacyUiRestoreOnUpgrade(true);
+        settings.applyMainWindowDefaults(&window, &rotation, &panes);
+        QVERIFY(window.isMaximized());
+        window.show();
+        QTRY_COMPARE(rotation.sizes().first(), 180);
+        QTRY_VERIFY(qAbs(panes.sizes().first() - panes.sizes().last()) <= 1);
+        QCOMPARE(settings.mainWindowVideoSize(), int(Settings::Small));
+
+        Settings::setSkipLegacyUiRestoreOnUpgrade(false);
+        window.showNormal();
+        window.resize(640, 480);
+        rotation.setSizes({250, 390});
+        panes.setSizes({300, 180});
+        settings.saveWindowState(&window);
+        settings.saveSplitterState(&rotation);
+        settings.saveSplitterState(&panes);
+        settings.setMainWindowVideoSize(Settings::Large);
+        const auto widths = rotation.sizes();
+        const auto heights = panes.sizes();
+        settings.applyMainWindowDefaults(&window, &rotation, &panes);
+        QVERIFY(!window.isMaximized());
+        QCOMPARE(rotation.sizes(), widths);
+        QCOMPARE(panes.sizes(), heights);
+        QCOMPARE(settings.mainWindowVideoSize(), int(Settings::Large));
+    }
+
     void recoverySkipsSavedUiStateAcrossSettingsInstances()
     {
         QWidget mainWindow;

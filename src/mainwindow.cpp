@@ -2684,6 +2684,7 @@ void MainWindow::showPausedSingers()
                 button->setAutoRaise(true);
                 button->setIcon(icon);
                 button->setIconSize(QSize(size, size));
+                button->setMinimumHeight(button->sizeHint().height() + 6);
                 button->setToolTip(label);
                 button->setAccessibleName(label);
                 list->setCellWidget(row, column, button);
@@ -2713,7 +2714,7 @@ void MainWindow::showPausedSingers()
     connect(&m_rotModel, &TableModelRotation::rotationModified, dialog, refresh);
     connect(m_dbWorker, &DatabaseWorker::singerPauseFinished, dialog, [list] { list->setEnabled(true); });
     refresh();
-    dialog->resize(420, 250);
+    dialog->resize(420, 420);
     dialog->show();
 }
 

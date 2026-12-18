@@ -1033,7 +1033,7 @@ bool Settings::cdgPrescalingEnabled()
 
 bool Settings::rotationAltSortOrder() const
 {
-    return settings->value("rotationAltSortOrder", true).toBool();
+    return settings->value("rotationAltSortOrder", false).toBool();
 }
 
 bool Settings::treatAllSingersAsRegs()
@@ -2191,7 +2191,7 @@ void Settings::setEstimationSkipEmptySingers(bool skip)
 
 bool Settings::rotationDisplayPosition() const
 {
-    return settings->value("rotationDisplayPosition", false).toBool();
+    return settings->value("rotationDisplayPosition", true).toBool();
 }
 
 void Settings::setRotationDisplayPosition(bool show)

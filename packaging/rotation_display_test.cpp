@@ -721,6 +721,37 @@ private slots:
         }
     }
 
+    void rotationListDisplayDefaults()
+    {
+        Settings settings;
+        auto *storage = settings.findChild<QSettings *>();
+        QVariantMap saved;
+        for (const auto &key : {"rotationDisplayPosition", "rotationShowNextSong", "rotationAltSortOrder"}) {
+            saved.insert(key, storage->value(key));
+            storage->remove(key);
+        }
+        const auto restore = qScopeGuard([&] {
+            for (auto it = saved.cbegin(); it != saved.cend(); ++it) {
+                if (it.value().isValid())
+                    storage->setValue(it.key(), it.value());
+                else
+                    storage->remove(it.key());
+            }
+        });
+
+        QVERIFY(settings.rotationDisplayPosition());
+        QVERIFY(!settings.rotationShowNextSong());
+        QVERIFY(!settings.rotationAltSortOrder());
+
+        settings.setRotationDisplayPosition(false);
+        settings.setRotationShowNextSong(true);
+        settings.setRotationAltSortOrder(true);
+        Settings reopened;
+        QVERIFY(!reopened.rotationDisplayPosition());
+        QVERIFY(reopened.rotationShowNextSong());
+        QVERIFY(reopened.rotationAltSortOrder());
+    }
+
     void firstLaunchMainWindowLayout()
     {
         Settings settings;

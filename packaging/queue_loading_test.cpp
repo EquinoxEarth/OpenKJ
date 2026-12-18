@@ -362,6 +362,27 @@ private slots:
         QCOMPARE(tiedIds, QList<int>({20, 21}));
     }
 
+    void deleteOnlyPausedSingerAndTheirQueue()
+    {
+        TableModelRotation rotation;
+        connect(worker.get(), &DatabaseWorker::rotationLoaded, &rotation, &TableModelRotation::onRotationLoaded);
+        QSignalSpy errors(worker.get(), &DatabaseWorker::errorOccurred);
+        worker->setSingerPaused(3, true, -1);
+        worker->setSingerPaused(2, true, -1);
+        worker->deletePausedSinger(2);
+        QCOMPARE(errors.size(), 0);
+        QCOMPARE(rotation.pausedSingers().size(), 1);
+        QCOMPARE(rotation.pausedSingers().first().id, 3);
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs WHERE singer = 2").toInt(), 0);
+        QCOMPARE(value("SELECT COUNT(*) FROM rotationsingers WHERE singerid = 2").toInt(), 0);
+
+        // A stale trash action must leave an active singer and their queue intact.
+        worker->deletePausedSinger(1);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(value("SELECT COUNT(*) FROM queuesongs WHERE singer = 1").toInt(), 1);
+        QCOMPARE(value("SELECT position FROM rotationsingers WHERE singerid = 1").toInt(), 0);
+    }
+
     void pausedSingerKeepsQueueAndResumesBehindOnDeck()
     {
         Settings settings;

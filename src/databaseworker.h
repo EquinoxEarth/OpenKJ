@@ -32,7 +32,7 @@ public slots:
     bool addSingerWithSong(const QString &name, int positionHint, int songId, int keyChange, bool makeRegular = false);
     void moveSinger(int oldPosition, int newPosition);
     void renameSinger(int singerId, const QString &newName);
-    void deleteSinger(int singerId);
+    void deletePausedSinger(int singerId);
     void setSingerRegular(int singerId, bool isRegular);
     void clearRotation();
     void setSingerPaused(int singerId, bool paused, int anchorId);

@@ -26,7 +26,7 @@
 #include <QToolButton>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
-#include <QListWidget>
+#include <QTableWidget>
 #include <QMediaDevices>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -1974,30 +1974,31 @@ void MainWindow::tableViewRotationDoubleClicked(const QModelIndex &index)
         requestRotationSong(m_rotModel.getSinger(index.data(Qt::UserRole).toInt()), InterruptionWarning::Playing, true);
 }
 
+bool MainWindow::confirmSingerRemoval(QWidget *parent)
+{
+    if (!m_settings.showSingerRemovalWarning())
+        return true;
+
+    QMessageBox warning(QMessageBox::Warning, tr("Remove Singer"),
+                        tr("Are you sure you want to remove this singer?"),
+                        QMessageBox::Yes | QMessageBox::Cancel, parent);
+    warning.setInformativeText(tr("Unless this singer is a tracked regular, you will lose their queue."));
+    auto *showAgain = new QCheckBox(tr("Show this warning in the future"));
+    showAgain->setChecked(true);
+    warning.setCheckBox(showAgain);
+    connect(showAgain, &QCheckBox::toggled, &m_settings, &Settings::setShowSingerRemovalWarning);
+    return warning.exec() == QMessageBox::Yes;
+}
+
 void MainWindow::tableViewRotationClicked(const QModelIndex &index) {
     if (index.isValid() && index.column() == TableModelRotation::COL_PAUSE) {
         setSingerPaused(index.data(Qt::UserRole).toInt(), true);
         return;
     }
     if (index.column() == TableModelRotation::COL_DELETE) {
-        if (m_settings.showSingerRemovalWarning()) {
-            QMessageBox msgBox(this);
-            auto *cb = new QCheckBox("Show this warning in the future");
-            cb->setChecked(m_settings.showSingerRemovalWarning());
-            msgBox.setIcon(QMessageBox::Warning);
-            msgBox.setText("Are you sure you want to remove this singer?");
-            msgBox.setInformativeText(
-                    "Unless this singer is a tracked regular, you will be unable retrieve any queue data for this singer once they are deleted.");
-            QPushButton *yesButton = msgBox.addButton(QMessageBox::Yes);
-            msgBox.addButton(QMessageBox::Cancel);
-            msgBox.setCheckBox(cb);
-            connect(cb, &QCheckBox::toggled, &m_settings, &Settings::setShowSingerRemovalWarning);
-            msgBox.exec();
-            if (msgBox.clickedButton() != yesButton) {
-                return;
-            }
-        }
-        int singerId = index.data(Qt::UserRole).toInt();
+        const int singerId = index.data(Qt::UserRole).toInt();
+        if (!confirmSingerRemoval(this) || !m_rotModel.getSinger(singerId).isValid())
+            return;
         m_logger->info("{} Singer id selected: {}", m_loggingPrefix, singerId);
         m_qModel.loadSinger(-1);
         if (m_rotModel.currentSinger() == singerId) {
@@ -2632,14 +2633,22 @@ void MainWindow::showPausedSingers()
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(tr("Paused Singers"));
     auto *layout = new QVBoxLayout(dialog);
-    auto *list = new QListWidget(dialog);
+    auto *list = new QTableWidget(0, 3, dialog);
+    list->horizontalHeader()->hide();
+    list->verticalHeader()->hide();
+    list->setShowGrid(false);
+    list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    list->setSelectionMode(QAbstractItemView::SingleSelection);
+    list->setSelectionBehavior(QAbstractItemView::SelectRows);
+    list->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    list->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    list->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    list->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     list->setAccessibleName(tr("Paused singers"));
     auto *empty = new QLabel(tr("No singers are paused."), dialog);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
-    auto *resume = new QPushButton(tr("Resume"), dialog);
     auto *upNext = new QCheckBox(tr("Up Next"), dialog);
     auto *actions = new QHBoxLayout;
-    actions->addWidget(resume);
     actions->addWidget(upNext);
     actions->addStretch();
     actions->addWidget(buttons);
@@ -2647,34 +2656,61 @@ void MainWindow::showPausedSingers()
     layout->addWidget(empty);
     layout->addLayout(actions);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
-    connect(list, &QListWidget::currentItemChanged, dialog, [this, resume](QListWidgetItem *item) {
-        resume->setEnabled(item && m_singerPausePending < 0);
-    });
-    const auto refresh = [this, list, empty, resume] {
-        const int selected = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toInt() : -1;
-        list->clear();
+    const auto refresh = [this, dialog, list, empty, upNext] {
+        const auto *current = list->item(list->currentRow(), 0);
+        const int selected = current ? current->data(Qt::UserRole).toInt() : -1;
+        const QString theme = m_settings.theme() == 1 ? ":/theme/Icons/okjbreeze-dark/actions/16/"
+                                                     : ":/theme/Icons/okjbreeze/actions/16/";
+        const QIcon playIcon(theme + "media-playback-start.svg");
+        const QIcon deleteIcon(theme + "edit-delete.svg");
+        const int size = QFontMetrics(m_settings.applicationFont()).height();
+        list->setRowCount(0);
         for (const auto &singer : m_rotModel.pausedSingers()) {
-            auto *item = new QListWidgetItem(tr("%1  (%n song(s) remaining)", nullptr, singer.numSongsUnsung())
-                                            .arg(singer.name), list);
+            const int row = list->rowCount();
+            list->insertRow(row);
+            auto *item = new QTableWidgetItem(tr("%1  (%n song(s) remaining)", nullptr, singer.numSongsUnsung())
+                                              .arg(singer.name));
             item->setData(Qt::UserRole, singer.id);
+            item->setToolTip(item->text());
+            list->setItem(row, 0, item);
             if (singer.id == selected)
-                list->setCurrentItem(item);
+                list->setCurrentCell(row, 0);
+
+            const auto addAction = [&](int column, const QIcon &icon, const QString &label) {
+                auto *button = new QToolButton(list);
+                button->setAutoRaise(true);
+                button->setIcon(icon);
+                button->setIconSize(QSize(size, size));
+                button->setToolTip(label);
+                button->setAccessibleName(label);
+                list->setCellWidget(row, column, button);
+                return button;
+            };
+            auto *resume = addAction(1, playIcon, tr("Resume %1").arg(singer.name));
+            auto *remove = addAction(2, deleteIcon, tr("Delete %1").arg(singer.name));
+            connect(resume, &QToolButton::clicked, dialog, [this, list, upNext, id = singer.id] {
+                setSingerPaused(id, false, upNext->isChecked());
+                list->setEnabled(false);
+            });
+            connect(remove, &QToolButton::clicked, dialog, [this, dialog, list, id = singer.id] {
+                if (!confirmSingerRemoval(dialog) || m_singerPausePending >= 0)
+                    return;
+                m_singerPausePending = id;
+                list->setEnabled(false);
+                QMetaObject::invokeMethod(m_dbWorker, [worker = m_dbWorker, id] {
+                    worker->deletePausedSinger(id);
+                }, Qt::QueuedConnection);
+            });
         }
-        if (!list->currentItem() && list->count())
-            list->setCurrentRow(0);
-        empty->setVisible(list->count() == 0);
-        resume->setEnabled(list->currentItem() && m_singerPausePending < 0);
+        if (list->currentRow() < 0 && list->rowCount())
+            list->setCurrentCell(0, 0);
+        empty->setVisible(list->rowCount() == 0);
+        list->setEnabled(m_singerPausePending < 0);
     };
     connect(&m_rotModel, &TableModelRotation::rotationModified, dialog, refresh);
-    connect(m_dbWorker, &DatabaseWorker::singerPauseFinished, dialog, refresh);
-    connect(resume, &QPushButton::clicked, dialog, [this, list, resume, upNext] {
-        if (const auto *item = list->currentItem()) {
-            setSingerPaused(item->data(Qt::UserRole).toInt(), false, upNext->isChecked());
-            resume->setEnabled(false);
-        }
-    });
+    connect(m_dbWorker, &DatabaseWorker::singerPauseFinished, dialog, [list] { list->setEnabled(true); });
     refresh();
-    dialog->resize(360, 250);
+    dialog->resize(420, 250);
     dialog->show();
 }
 

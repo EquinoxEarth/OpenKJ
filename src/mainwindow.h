@@ -225,6 +225,7 @@ private:
     QPointer<QDialog> m_pausedSingersDialog;
     bool canPauseSinger(int singerId) const;
     void setSingerPaused(int singerId, bool paused, bool upNext = false);
+    bool confirmSingerRemoval(QWidget *parent);
     void showPausedSingers();
     bool canTransferQueueSong(int queueSongId) const;
     void addQueueSongTransferMenu(QMenu &menu, const okj::QueueSong &song);

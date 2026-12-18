@@ -293,9 +293,22 @@ void DatabaseWorker::renameSinger(int singerId, const QString &newName)
     loadRotation();
 }
 
-void DatabaseWorker::deleteSinger(int singerId)
+void DatabaseWorker::deletePausedSinger(int singerId)
 {
-    // The model updates in-memory and then commits via commitRotation.
+    if (write(-1, [&] {
+        QSqlQuery query(m_db);
+        query.prepare("DELETE FROM queueSongs WHERE singer = ?");
+        query.addBindValue(singerId);
+        execute(query);
+        // Roll back the queue deletion too if the singer has since resumed.
+        query.prepare("DELETE FROM rotationSingers WHERE singerid = ? AND paused = 1");
+        query.addBindValue(singerId);
+        execute(query);
+        require(query.numRowsAffected() == 1, "The singer is no longer paused.");
+    })) {
+        loadRotation();
+    }
+    emit singerPauseFinished(singerId);
 }
 
 void DatabaseWorker::setSingerRegular(int singerId, bool isRegular)

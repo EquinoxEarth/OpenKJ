@@ -101,7 +101,7 @@ private slots:
     void cleanup()
     {
         Settings::setSafeStartupMode(false);
-        Settings::setSkipLegacyUiRestoreOnUpgrade(false);
+        Settings::configureMacUiRestore("4.2.0");
     }
 
     void displayPerformance()
@@ -754,7 +754,7 @@ private slots:
         panes.widget(0)->setMinimumHeight(120);
         panes.widget(1)->setMinimumHeight(80);
 
-        Settings::setSkipLegacyUiRestoreOnUpgrade(true);
+        Settings::configureMacUiRestore("0.0.0");
         settings.applyMainWindowDefaults(&window, &rotation, &panes);
         QVERIFY(window.isMaximized());
         window.show();
@@ -762,7 +762,7 @@ private slots:
         QTRY_VERIFY(qAbs(panes.sizes().first() - panes.sizes().last()) <= 1);
         QCOMPARE(settings.mainWindowVideoSize(), int(Settings::Small));
 
-        Settings::setSkipLegacyUiRestoreOnUpgrade(false);
+        Settings::configureMacUiRestore("4.2.0");
         window.showNormal();
         window.resize(640, 480);
         rotation.setSizes({250, 390});
@@ -773,11 +773,41 @@ private slots:
         settings.setMainWindowVideoSize(Settings::Large);
         const auto widths = rotation.sizes();
         const auto heights = panes.sizes();
-        settings.applyMainWindowDefaults(&window, &rotation, &panes);
+        const auto size = window.size();
+        const auto restoreLayout = [&] {
+            settings.applyMainWindowDefaults(&window, &rotation, &panes);
+            settings.restoreSplitterState(&panes);
+            settings.restoreSplitterState(&rotation);
+            settings.restoreWindowState(&window);
+        };
+
+        // Simulate a new launch with different initial geometry and pane sizes.
+        window.resize(560, 400);
+        rotation.setSizes({190, 370});
+        panes.setSizes({150, 250});
+        Settings::configureMacUiRestore("4.1.1");
+        restoreLayout();
         QVERIFY(!window.isMaximized());
-        QCOMPARE(rotation.sizes(), widths);
-        QCOMPARE(panes.sizes(), heights);
+        QTRY_COMPARE(window.size(), size);
+        QTRY_COMPARE(rotation.sizes(), widths);
+        QTRY_COMPARE(panes.sizes(), heights);
         QCOMPARE(settings.mainWindowVideoSize(), int(Settings::Large));
+
+        window.showMaximized();
+        QTRY_VERIFY(window.isMaximized());
+        settings.saveWindowState(&window);
+        window.showNormal();
+        Settings::configureMacUiRestore("2.2.1");
+        restoreLayout();
+        QTRY_VERIFY(window.isMaximized());
+        window.showNormal();
+
+        // Incompatible settings must not suppress the first-launch defaults.
+        Settings::configureMacUiRestore("1.9.96");
+        restoreLayout();
+        QTRY_VERIFY(window.isMaximized());
+        QTRY_COMPARE(rotation.sizes().first(), 180);
+        QTRY_VERIFY(qAbs(panes.sizes().first() - panes.sizes().last()) <= 1);
     }
 
     void recoverySkipsSavedUiStateAcrossSettingsInstances()
@@ -906,7 +936,7 @@ private slots:
             previous.saveForShutdown();
         }
 
-        Settings::setSkipLegacyUiRestoreOnUpgrade(true);
+        Settings::configureMacUiRestore("1.9.96");
         QWidget legacyWindow;
         legacyWindow.setObjectName("upgradeTestLegacyWindow");
         legacyWindow.resize(480, 360);

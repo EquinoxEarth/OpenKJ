@@ -31,6 +31,7 @@
 #include <QDataStream>
 #include <QFontDatabase>
 #include <QUuid>
+#include <QVersionNumber>
 #include <cmath>
 #include <fstream>
 
@@ -81,9 +82,11 @@ void Settings::setSafeStartupMode(const bool safeMode)
     m_safeStartupMode = safeMode;
 }
 
-void Settings::setSkipLegacyUiRestoreOnUpgrade(bool skip)
+void Settings::configureMacUiRestore(const QString &previousVersion)
 {
-    m_skipLegacyUiRestoreOnUpgrade = skip;
+    // Keep the legacy crash workaround for unknown and pre-port settings.
+    // The 2.2.1 port already used the current Qt 6 splitters.
+    m_skipLegacyUiRestoreOnUpgrade = QVersionNumber::fromString(previousVersion) < QVersionNumber(2, 2, 1);
 }
 
 bool Settings::skipLegacyUiRestore()
@@ -707,14 +710,15 @@ void Settings::applyMainWindowDefaults(QWidget *window, QSplitter *rotation, QSp
     const bool hasGeometry = settings->contains("geometry") ||
                              (settings->contains("size") && settings->contains("pos"));
     settings->endGroup();
-    if (!hasGeometry)
+    const bool useDefaults = skipLegacyUiRestore();
+    if (useDefaults || !hasGeometry)
         window->setWindowState(window->windowState() | Qt::WindowMaximized);
 
     // Positive sizes keep Rotation visible. Qt clamps it to its minimum and
     // distributes the remaining space as the maximized window is laid out.
-    if (!settings->contains(rotation->objectName() + "/splitterState"))
+    if (useDefaults || !settings->contains(rotation->objectName() + "/splitterState"))
         rotation->setSizes({1, QWIDGETSIZE_MAX});
-    if (!settings->contains(databaseQueue->objectName() + "/splitterState"))
+    if (useDefaults || !settings->contains(databaseQueue->objectName() + "/splitterState"))
         databaseQueue->setSizes({QWIDGETSIZE_MAX, QWIDGETSIZE_MAX});
 }
 

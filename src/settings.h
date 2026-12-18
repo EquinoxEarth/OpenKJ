@@ -82,7 +82,7 @@ public:
     void setAnalyticsTrackActivity(bool enabled);
     [[nodiscard]] static bool safeStartupMode();
     static void setSafeStartupMode(bool safeMode);
-    static void setSkipLegacyUiRestoreOnUpgrade(bool skip);
+    static void configureMacUiRestore(const QString &previousVersion);
     [[nodiscard]] int historyDblClickAction() const;
     void setHistoryDblClickAction(int index);
     int getSystemRamSize();

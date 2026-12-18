@@ -467,7 +467,7 @@ void MediaBackend::handleBusMessage(GstMessage *msg) {
     switch (GST_MESSAGE_TYPE(msg)) {
         case GST_MESSAGE_ELEMENT:
             if (m_karaokeLevel && GST_MESSAGE_SRC(msg) == GST_OBJECT(m_karaokeLevel) &&
-                m_silenceDetect && m_cdgLastDrawPosMs >= 0 && m_seekPhase == SeekPhase::Idle)
+                m_silenceDetect && (m_cdgLastDrawPosMs >= 0 || m_verifiedTailMs) && m_seekPhase == SeekPhase::Idle)
                 readKaraokeLevel(gst_message_get_structure(msg));
             break;
         case GST_MESSAGE_EOS:
@@ -538,12 +538,12 @@ void MediaBackend::setUseSilenceDetection(const bool &enabled)
     m_silenceDetect = enabled;
     resetSilenceDetection();
     if (m_karaokeLevel)
-        g_object_set(m_karaokeLevel, "post-messages", gboolean(enabled && m_cdgLastDrawPosMs >= 0), nullptr);
+        g_object_set(m_karaokeLevel, "post-messages", gboolean(enabled && (m_cdgLastDrawPosMs >= 0 || m_verifiedTailMs)), nullptr);
 }
 
 void MediaBackend::resetSilenceDetection()
 {
-    m_cdgLastDrawPassedAt = GST_CLOCK_TIME_NONE;
+    m_silenceAllowedAt = GST_CLOCK_TIME_NONE;
     m_quietAudioStart = GST_CLOCK_TIME_NONE;
     m_quietAudioEnd = GST_CLOCK_TIME_NONE;
 }
@@ -555,14 +555,7 @@ void MediaBackend::readKaraokeLevel(const GstStructure *level)
         !gst_structure_get_uint64(level, "duration", &length) || !GST_CLOCK_TIME_IS_VALID(length) || length == 0)
         return;
 
-    const auto *peaks = gst_structure_get_value(level, "peak");
-    const auto *channels = peaks ? static_cast<const GValueArray *>(g_value_get_boxed(peaks)) : nullptr;
-    constexpr double silencePeakDb = -50.0;
-    const bool quiet = channels && channels->n_values > 0 &&
-        std::all_of(channels->values, channels->values + channels->n_values, [](const GValue &peak) {
-            return g_value_get_double(&peak) <= silencePeakDb;
-        });
-    if (!quiet) {
+    if (!karaokeLevelIsQuiet(level)) {
         m_quietAudioStart = m_quietAudioEnd = GST_CLOCK_TIME_NONE;
         return;
     }
@@ -574,28 +567,35 @@ void MediaBackend::readKaraokeLevel(const GstStructure *level)
     m_quietAudioEnd = start + length;
 }
 
-void MediaBackend::checkKaraokeSilence()
+void MediaBackend::checkKaraokeSilence(qint64 positionMs)
 {
-    if (!m_silenceDetect || m_silenceDetectedEmitted || !m_cdgPipeline || m_cdgLastDrawPosMs < 0 ||
-        m_seekPhase != SeekPhase::Idle || m_cdgStartPending || !GST_CLOCK_TIME_IS_VALID(m_quietAudioStart))
+    if (!m_silenceDetect || m_silenceDetectedEmitted || !m_cdgPipeline ||
+        m_seekPhase != SeekPhase::Idle || m_cdgStartPending)
         return;
 
     const auto runningTime = gst_element_get_current_running_time(m_pipeline);
     if (!GST_CLOCK_TIME_IS_VALID(runningTime))
         return;
 
-    if (!GST_CLOCK_TIME_IS_VALID(m_cdgLastDrawPassedAt)) {
+    if (!GST_CLOCK_TIME_IS_VALID(m_silenceAllowedAt)) {
+        // Closing graphics can continue through silence. Only bypass them
+        // after a scan has verified that the music does not resume.
+        const bool verifiedTail = m_verifiedTailMs && positionMs >= *m_verifiedTailMs;
+        if (!verifiedTail && m_cdgLastDrawPosMs < 0)
+            return;
         // CDG position is in source time. The audio meter is after SoundTouch and
         // reports running time, which also works when karaoke tempo is adjusted.
         gint64 graphicsPosition = -1;
-        if (!m_cdgGraphicsFinished &&
+        if (!verifiedTail && !m_cdgGraphicsFinished &&
             (!gst_element_query_position(m_cdgPipeline, GST_FORMAT_TIME, &graphicsPosition) ||
              graphicsPosition < m_cdgLastDrawPosMs * qint64(GST_MSECOND)))
             return;
-        m_cdgLastDrawPassedAt = runningTime;
+        m_silenceAllowedAt = runningTime;
     }
 
-    const auto quietStart = std::max(m_quietAudioStart, m_cdgLastDrawPassedAt);
+    if (!GST_CLOCK_TIME_IS_VALID(m_quietAudioStart))
+        return;
+    const auto quietStart = std::max(m_quietAudioStart, m_silenceAllowedAt);
     // A meter message can arrive before the output has played those samples.
     const auto quietEnd = std::min(m_quietAudioEnd, runningTime);
     if (quietEnd >= quietStart && quietEnd - quietStart >= 2 * GST_SECOND) {
@@ -1179,7 +1179,11 @@ if (m_cdgPipeline &&
             }
         }
 
-        checkKaraokeSilence();
+        // Start watching the final draw before the fade, without querying
+        // graphics on every timer tick throughout the entire song.
+        if (m_cdgPipeline && (pos >= m_cdgLastDrawPosMs || m_cdgGraphicsFinished ||
+                              GST_CLOCK_TIME_IS_VALID(m_quietAudioStart)))
+            checkKaraokeSilence(pos);
     }
 }
 
@@ -1373,6 +1377,7 @@ void MediaBackend::setMedia(const QString &filename) {
     rawStop();
     applyDownmix();
     m_cdgLastDrawPosMs = -1;
+    m_verifiedTailMs.reset();
     setUseSilenceDetection(m_silenceDetect);
     m_normalizationPath.clear();
     m_normalizationKey = (m_type == Karaoke || m_type == BackgroundMusic)
@@ -1465,17 +1470,19 @@ void MediaBackend::setMedia(const QString &filename) {
 
 void MediaBackend::setMediaCdg(const QString &cdgFilename, const QString &audioFilename,
                                std::optional<okj::TrackGainKey> sourceGainKey,
-                               std::shared_ptr<QTemporaryDir> directory, std::optional<qint64> lastDrawMs) {
+                               std::shared_ptr<QTemporaryDir> directory, std::optional<qint64> lastDrawMs,
+                               std::optional<qint64> verifiedTailMs) {
     if (m_cdgStateBusy) {
         rawStop();
-        deferControl([this, cdgFilename, audioFilename, sourceGainKey, directory, lastDrawMs] {
-            setMediaCdg(cdgFilename, audioFilename, sourceGainKey, directory, lastDrawMs);
+        deferControl([this, cdgFilename, audioFilename, sourceGainKey, directory, lastDrawMs, verifiedTailMs] {
+            setMediaCdg(cdgFilename, audioFilename, sourceGainKey, directory, lastDrawMs, verifiedTailMs);
         });
         return;
     }
     rawStop();
     applyDownmix();
     m_cdgLastDrawPosMs = -1;
+    m_verifiedTailMs.reset();
     setUseSilenceDetection(m_silenceDetect);
     m_normalizationPath.clear();
     m_normalizationKey = {};
@@ -1503,6 +1510,7 @@ void MediaBackend::setMediaCdg(const QString &cdgFilename, const QString &audioF
     }
 
     if (m_type == Karaoke && m_cdgPipeline) {
+        m_verifiedTailMs = verifiedTailMs;
         m_cdgLastDrawPosMs = lastDrawMs.value_or(-1);
         if (!lastDrawMs)
             m_cdgLastDrawPosMs = cdgLastDrawPositionMs(m_cdgFilename);

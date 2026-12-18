@@ -195,7 +195,7 @@
                 <item>
                  <widget class="QCheckBox" name="checkBoxSilenceDetection">
                   <property name="toolTip">
-                   <string>Bring back Break Music after two seconds of quiet audio following the last CD+G lyric graphics. Karaoke videos play to the end.</string>
+                   <string>Bring back Break Music after two seconds of quiet audio at the end of a CD+G song, even if closing graphics continue. Karaoke videos play to the end.</string>
                   </property>
                   <property name="text">
                    <string>Silence detection</string>

@@ -230,14 +230,15 @@ private:
     bool m_silenceDetectedEmitted{false};
     bool m_cdgGraphicsFinished{false};
     qint64 m_cdgLastDrawPosMs{-1};
-    GstClockTime m_cdgLastDrawPassedAt{GST_CLOCK_TIME_NONE};
+    std::optional<qint64> m_verifiedTailMs;
+    GstClockTime m_silenceAllowedAt{GST_CLOCK_TIME_NONE};
     GstClockTime m_quietAudioStart{GST_CLOCK_TIME_NONE};
     GstClockTime m_quietAudioEnd{GST_CLOCK_TIME_NONE};
     qint64 m_lastDuration{-1};
 
     void resetSilenceDetection();
     void readKaraokeLevel(const GstStructure *level);
-    void checkKaraokeSilence();
+    void checkKaraokeSilence(qint64 positionMs);
 
     void setupPipeline();
     void applyDownmix();
@@ -312,7 +313,8 @@ public slots:
     void setMediaCdg(const QString &cdgFilename, const QString &audioFilename,
                      std::optional<okj::TrackGainKey> sourceGainKey = std::nullopt,
                      std::shared_ptr<QTemporaryDir> directory = {},
-                     std::optional<qint64> lastDrawMs = std::nullopt);
+                     std::optional<qint64> lastDrawMs = std::nullopt,
+                     std::optional<qint64> verifiedTailMs = std::nullopt);
     void setMuted(const bool &muted);
     bool isMuted();
     void setPosition(const qint64 &position);

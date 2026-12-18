@@ -746,13 +746,19 @@ static void checkKaraokeSilenceHandoff(const QString &audio, const QString &cdg,
             "The fixture must have an audible outro after the last CDG draw");
     require(lateDrawMs > waitingStart + 2000, "The late CDG fixture must be silent before its final draw");
 
+    const std::atomic_bool cancelled{false};
+    const auto verifiedTail = findQuietKaraokeTail(audio, cancelled);
+    require(verifiedTail && qAbs(*verifiedTail - silenceStartsMs) <= 100,
+            "The tail probe must locate a quiet ending independently of closing graphics");
+    require(!findQuietKaraokeTail(breakAudio, cancelled), "An audible ending must not bypass CDG graphics");
+    MediaBackend credits(nullptr, "Closing CDG graphics test", MediaBackend::Karaoke);
     MediaBackend karaoke(nullptr, "CDG silence handoff test", MediaBackend::Karaoke);
     MediaBackend disabled(nullptr, "Disabled CDG silence test", MediaBackend::Karaoke);
     MediaBackend waiting(nullptr, "CDG silence before final draw test", MediaBackend::Karaoke);
     MediaBackend breaks(nullptr, "CDG silence Break Music test", MediaBackend::BackgroundMusic);
-    for (auto *backend : {&karaoke, &disabled, &waiting, &breaks}) {
-        backend->setAudioOutputDevice("Test USB");
-        backend->setUseFader(false);
+    for (auto *backend : {&karaoke, &disabled, &waiting, &credits, &breaks}) {
+        backend->setAudioOutputDevice(backend == &breaks ? "Test USB" : "Test Speakers");
+        backend->setUseFader(backend == &breaks);
         backend->setAudioNormalizationEnabled(false);
         backend->setVolume(80);
     }
@@ -760,6 +766,12 @@ static void checkKaraokeSilenceHandoff(const QString &audio, const QString &cdg,
     karaoke.setMuted(true);
     disabled.setUseSilenceDetection(false);
     waiting.setUseSilenceDetection(true);
+    credits.setUseSilenceDetection(true);
+    QSignalSpy creditsDetections(&credits, &MediaBackend::silenceDetected);
+    qint64 creditsPosition = -1;
+    QObject::connect(&credits, &MediaBackend::silenceDetected, &credits, [&] {
+        creditsPosition = credits.position();
+    });
     QSignalSpy detections(&karaoke, &MediaBackend::silenceDetected);
     QSignalSpy disabledDetections(&disabled, &MediaBackend::silenceDetected);
     QSignalSpy waitingDetections(&waiting, &MediaBackend::silenceDetected);
@@ -771,11 +783,12 @@ static void checkKaraokeSilenceHandoff(const QString &audio, const QString &cdg,
         detectedRemaining = karaoke.duration() - detectedPosition;
         audibleAtHandoff = audiblePreviewBuffers.load();
         karaoke.rawStop();
-        breaks.setSuppressedForKaraoke(false, false);
+        breaks.setSuppressedForKaraoke(false, true);
     });
 
-    const auto startAt = [&](MediaBackend &backend, const QString &graphics, qint64 startMs) {
-        backend.setMediaCdg(graphics, audio);
+    const auto startAt = [&](MediaBackend &backend, const QString &graphics, qint64 startMs,
+                             std::optional<qint64> tail = std::nullopt) {
+        backend.setMediaCdg(graphics, audio, {}, {}, std::nullopt, tail);
         backend.play();
         waitFor([&] { return backend.state() == MediaBackend::PlayingState; }, 3000,
                 "The CDG silence fixture must start playback");
@@ -793,6 +806,7 @@ static void checkKaraokeSilenceHandoff(const QString &audio, const QString &cdg,
     const auto disabledStart = silenceStartsMs + 2000;
     startAt(disabled, cdg, disabledStart);
     startAt(waiting, lateCdg, waitingStart);
+    startAt(credits, lateCdg, silenceStartsMs - 750, verifiedTail);
     startAt(karaoke, cdg, silenceStartsMs - 750);
     waitFor([&] { return karaoke.position() >= silenceStartsMs - 250 || !detections.isEmpty(); }, 2000,
             "Karaoke must keep playing its musical outro while muted");
@@ -804,7 +818,8 @@ static void checkKaraokeSilenceHandoff(const QString &audio, const QString &cdg,
 
     waitFor([&] { return !detections.isEmpty(); }, 4000,
             "A silent CDG tail must release Break Music before karaoke reaches end of stream");
-    require(detectedPosition >= silenceStartsMs + 1900 && detectedRemaining > 6000,
+    require(detectedPosition >= silenceStartsMs + 1900 && detectedPosition <= silenceStartsMs + 2500 &&
+            detectedRemaining > 6000,
             "The handoff must wait for the audio to be silent and work with more than six seconds remaining");
     waitFor([&] { return audiblePreviewBuffers > audibleAtHandoff && karaoke.isPlaybackStopped(); }, 3000,
             "The handoff must stop karaoke and make Break Music audible on the selected output");
@@ -812,6 +827,10 @@ static void checkKaraokeSilenceHandoff(const QString &audio, const QString &cdg,
             "Karaoke with detection disabled must continue playing through the silent tail");
     require(detections.size() == 1 && disabledDetections.isEmpty(),
             "Only the enabled karaoke backend must emit a single handoff");
+    require(creditsDetections.size() == 1 && creditsPosition >= silenceStartsMs + 1900 &&
+            creditsPosition <= silenceStartsMs + 2500 && creditsPosition < lateDrawMs,
+            "Verified ending silence must release Break Music after two seconds despite later graphics");
+    credits.rawStop();
     disabled.rawStop();
     breaks.rawStop();
 }
@@ -1610,7 +1629,7 @@ int main(int argc, char **argv)
         const auto makeTestWave = [](const QString &path, int amplitude, quint32 samples = 240000,
                                      int rightAmplitude = 0,
                                      quint32 silenceStartsAtSample = std::numeric_limits<quint32>::max(),
-                                     quint32 toneStartsAtSample = 0, int introAmplitude = 0) {
+                                     quint32 toneStartsAtSample = 0, int introAmplitude = 0, int tailAmplitude = 0) {
             QFile file(path);
             require(file.open(QIODevice::WriteOnly), "Cannot create test audio");
             QDataStream wave(&file);
@@ -1632,7 +1651,7 @@ int main(int argc, char **argv)
                          << qint16(leftTone ? 0 : rightAmplitude * tone);
                 } else {
                     const int level = sample < toneStartsAtSample ? introAmplitude : amplitude;
-                    wave << qint16(sample < silenceStartsAtSample ? level * tone : 0);
+                    wave << qint16((sample < silenceStartsAtSample ? level : tailAmplitude) * tone);
                 }
             }
         };
@@ -1755,7 +1774,8 @@ int main(int argc, char **argv)
         const auto silenceCdg = temporary.filePath("karaoke-silent-tail.cdg");
         const auto lateCdg = temporary.filePath("karaoke-silent-tail-late-draw.cdg");
         constexpr qint64 silenceStartsMs = 19500;
-        makeTestWave(silenceAudio, 12000, 240000, 0, silenceStartsMs * 8);
+        // A quiet fade tail (-47 dB RMS, -44 dB peak) is not digital zero.
+        makeTestWave(silenceAudio, 12000, 240000, 0, silenceStartsMs * 8, 0, 0, 210);
         const auto makeSilentTailCdg = [](const QString &path, int lastDrawSeconds) {
             QFile cdg(path);
             require(cdg.open(QIODevice::WriteOnly), "Cannot create silent-tail CDG");
@@ -1776,6 +1796,8 @@ int main(int argc, char **argv)
         };
         makeSilentTailCdg(silenceCdg, 17);
         makeSilentTailCdg(lateCdg, 23);
+        require(!findQuietKaraokeTail(intro, cancelled),
+                "A long quiet section followed by music must not count as an ending");
         checkKaraokeSilenceHandoff(silenceAudio, silenceCdg, lateCdg, filename, silenceStartsMs);
         checkPlaybackErrorRecovery(filename, {}, corrupt);
         checkPlaybackErrorRecovery(filename, cdgFilename, {});

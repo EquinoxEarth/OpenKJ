@@ -10,7 +10,27 @@
 #include <algorithm>
 #include <gst/gst.h>
 
-std::optional<qint64> findKaraokeAudioOnset(const QString &audioFile, const std::atomic_bool &cancelled)
+bool karaokeLevelIsQuiet(const GstStructure *level)
+{
+    // Fading music can have isolated peaks well above its sustained level.
+    // Check every channel before the output fader, retaining a peak limit for transients.
+    const auto below = [level](const char *field, double limitDb) {
+        const auto *value = gst_structure_get_value(level, field);
+        const auto *channels = value ? static_cast<const GValueArray *>(g_value_get_boxed(value)) : nullptr;
+        return channels && channels->n_values > 0 &&
+            std::all_of(channels->values, channels->values + channels->n_values, [limitDb](const GValue &db) {
+                return g_value_get_double(&db) <= limitDb;
+            });
+    };
+    constexpr double quietRmsDb = -42.0;
+    constexpr double maxPeakDb = -30.0;
+    return below("rms", quietRmsDb) && below("peak", maxPeakDb);
+}
+
+enum class AudioProbe { Intro, Tail };
+
+static std::optional<qint64> probeKaraokeAudio(const QString &audioFile, const std::atomic_bool &cancelled,
+                                              AudioProbe probe)
 {
     if (audioFile.isEmpty() || cancelled.load())
         return std::nullopt;
@@ -42,7 +62,8 @@ std::optional<qint64> findKaraokeAudioOnset(const QString &audioFile, const std:
         gst_object_unref(pipeline);
     });
 
-    const QDeadlineTimer deadline(1500);
+    const QDeadlineTimer deadline(probe == AudioProbe::Tail ? 750 : 1500);
+    gint64 end = 0;
     if (gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
         return std::nullopt;
 
@@ -56,6 +77,10 @@ std::optional<qint64> findKaraokeAudioOnset(const QString &audioFile, const std:
         if (!message)
             continue;
         const auto release = qScopeGuard([&] { gst_message_unref(message); });
+        if (probe == AudioProbe::Tail && GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS &&
+            GST_CLOCK_TIME_IS_VALID(previousStart) && previousEnd >= previousStart + 2 * GST_SECOND &&
+            (end <= 0 || previousEnd + 100 * GST_MSECOND >= guint64(end)))
+            return previousStart / GST_MSECOND;
         if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_ELEMENT)
             break;
 
@@ -65,6 +90,30 @@ std::optional<qint64> findKaraokeAudioOnset(const QString &audioFile, const std:
             !gst_structure_get_uint64(level, "stream-time", &start) || !GST_CLOCK_TIME_IS_VALID(start) ||
             !gst_structure_get_uint64(level, "duration", &duration) || !GST_CLOCK_TIME_IS_VALID(duration))
             continue;
+        if (probe == AudioProbe::Tail) {
+            // MP3 streams without a duration header may not report a length
+            // until several frames have been decoded. Retry during playback.
+            if (end <= 0 && gst_element_query_duration(pipeline, GST_FORMAT_TIME, &end) && end > 0) {
+                const auto target = end - 15 * gint64(GST_SECOND);
+                if (target > 0 && start < guint64(target) &&
+                    gst_element_seek_simple(pipeline, GST_FORMAT_TIME,
+                        GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), target)) {
+                    previousStart = previousEnd = GST_CLOCK_TIME_NONE;
+                    continue;
+                }
+            }
+            if (!duration)
+                continue;
+            if (!karaokeLevelIsQuiet(level)) {
+                previousStart = previousEnd = GST_CLOCK_TIME_NONE;
+                continue;
+            }
+            if (!GST_CLOCK_TIME_IS_VALID(previousEnd) ||
+                std::max(start, previousEnd) - std::min(start, previousEnd) > GST_MSECOND)
+                previousStart = start;
+            previousEnd = start + duration;
+            continue;
+        }
         if (start >= scanLimit || duration > scanLimit - start)
             break;
 
@@ -81,6 +130,16 @@ std::optional<qint64> findKaraokeAudioOnset(const QString &audioFile, const std:
         previousEnd = audible ? start + duration : GST_CLOCK_TIME_NONE;
     }
     return std::nullopt;
+}
+
+std::optional<qint64> findKaraokeAudioOnset(const QString &audioFile, const std::atomic_bool &cancelled)
+{
+    return probeKaraokeAudio(audioFile, cancelled, AudioProbe::Intro);
+}
+
+std::optional<qint64> findQuietKaraokeTail(const QString &audioFile, const std::atomic_bool &cancelled)
+{
+    return probeKaraokeAudio(audioFile, cancelled, AudioProbe::Tail);
 }
 
 PreparedKaraokeMedia prepareKaraokeZip(const QString &filename,

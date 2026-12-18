@@ -6,6 +6,7 @@
 #include <QString>
 #include <atomic>
 #include <memory>
+#include <gst/gst.h>
 
 struct PreparedKaraokeMedia {
     std::shared_ptr<QTemporaryDir> directory;
@@ -13,6 +14,7 @@ struct PreparedKaraokeMedia {
     std::optional<okj::TrackGainKey> sourceGainKey;
     std::optional<qint64> cdgLastDrawMs;
     std::optional<qint64> audioOnsetMs;
+    std::optional<qint64> verifiedTailMs;
     qint64 elapsedMs{0};
     bool sourceFileError{false};
 };
@@ -26,6 +28,8 @@ PreparedKaraokeMedia prepareKaraokePair(const QString &filename,
 qint64 cdgLastDrawPositionMs(const QString &path, const std::atomic_bool *cancelled = nullptr);
 PreparedKaraokeMedia prepareKaraokeVideo(const QString &filename,
                                        const std::shared_ptr<std::atomic_bool> &cancelled);
+bool karaokeLevelIsQuiet(const GstStructure *level);
+std::optional<qint64> findQuietKaraokeTail(const QString &audioFile, const std::atomic_bool &cancelled);
 std::optional<qint64> findKaraokeAudioOnset(const QString &audioFile, const std::atomic_bool &cancelled);
 
 #endif // MEDIAPREPARATION_H

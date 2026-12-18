@@ -1702,7 +1702,7 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
         }
         if (!prepared.cdgFile.isEmpty())
             m_mediaBackendKar.setMediaCdg(prepared.cdgFile, prepared.audioFile, prepared.sourceGainKey,
-                                          prepared.directory, prepared.cdgLastDrawMs);
+                                          prepared.directory, prepared.cdgLastDrawMs, prepared.verifiedTailMs);
         else
             m_mediaBackendKar.setMedia(prepared.audioFile);
         // Binding media can emit a synchronous error before play is requested.
@@ -1724,7 +1724,8 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
         m_mediaBackendKar.fadeInImmediate();
         m_mediaBackendKar.setTempo(ui->spinBoxTempo->value());
     });
-    watcher->setFuture(QtConcurrent::run([filename, cancelled, probeIntro = request.breakMusicSilenceMs.has_value()] {
+    watcher->setFuture(QtConcurrent::run([filename, cancelled, probeIntro = request.breakMusicSilenceMs.has_value(),
+                                          probeTail = m_settings.audioDetectSilence()] {
         QElapsedTimer timer;
         timer.start();
         PreparedKaraokeMedia prepared;
@@ -1736,6 +1737,8 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
             prepared = prepareKaraokeVideo(filename, cancelled);
         if (probeIntro && prepared.error.isEmpty())
             prepared.audioOnsetMs = findKaraokeAudioOnset(prepared.audioFile, *cancelled);
+        if (probeTail && prepared.error.isEmpty() && !prepared.cdgFile.isEmpty())
+            prepared.verifiedTailMs = findQuietKaraokeTail(prepared.audioFile, *cancelled);
         prepared.elapsedMs = timer.elapsed();
         return prepared;
     }));

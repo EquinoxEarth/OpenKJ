@@ -121,6 +121,11 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     );
     ui->comboBoxConsoleLogLevel->setCurrentIndex(m_settings.getConsoleLogLevel());
     ui->comboBoxFileLogLevel->setCurrentIndex(m_settings.getFileLogLevel());
+    if (!m_logger || m_logger->sinks().size() < 2) {
+        auto *notice = new QLabel(tr("Restart OpenKJ to enable file logging."), ui->groupBox_7);
+        notice->setWordWrap(true);
+        ui->verticalLayout_3->addWidget(notice);
+    }
     connect(ui->comboBoxConsoleLogLevel, qOverload<int>(&QComboBox::currentIndexChanged), this, &DlgSettings::comboBoxConsoleLogLevelChanged);
     connect(ui->comboBoxFileLogLevel, qOverload<int>(&QComboBox::currentIndexChanged), this, &DlgSettings::comboBoxFileLogLevelChanged);
     ui->tabWidgetMain->setCurrentIndex(0);
@@ -1456,6 +1461,8 @@ void DlgSettings::done(int) {
 
 void DlgSettings::comboBoxConsoleLogLevelChanged(int index) {
     m_settings.setConsoleLogLevel(index);
+    if (!m_logger || m_logger->sinks().empty())
+        return;
     auto sink = m_logger->sinks().at(0);
     switch (index) {
         case Settings::LOG_LEVEL_CRITICAL:
@@ -1479,12 +1486,13 @@ void DlgSettings::comboBoxConsoleLogLevelChanged(int index) {
         default:
             sink->set_level(spdlog::level::off);
     }
-    if (m_logger->level() < sink->level())
-        m_logger->set_level(sink->level());
 }
 
 void DlgSettings::comboBoxFileLogLevelChanged(int index) {
     m_settings.setFileLogLevel(index);
+    // Startup only creates a file sink when logging is enabled and the file opens.
+    if (!m_logger || m_logger->sinks().size() < 2)
+        return;
     auto sink = m_logger->sinks().at(1);
     switch (index) {
         case Settings::LOG_LEVEL_CRITICAL:
@@ -1508,8 +1516,6 @@ void DlgSettings::comboBoxFileLogLevelChanged(int index) {
         default:
             sink->set_level(spdlog::level::off);
     }
-    if (m_logger->level() < sink->level())
-        m_logger->set_level(sink->level());
 }
 
 

@@ -138,7 +138,10 @@ static GstElement *createOutput(GstDevice *device, const gchar *name)
 {
     auto *displayName = gst_device_get_display_name(device);
     created.append(QString::fromUtf8(displayName));
-    auto *output = GST_ELEMENT(g_object_new(test_audio_sink_get_type(), "name", name, "unique-id", displayName, nullptr));
+    auto *props = gst_device_get_properties(device);
+    auto *output = GST_ELEMENT(g_object_new(test_audio_sink_get_type(), "name", name,
+                                           "unique-id", gst_structure_get_string(props, "unique-id"), nullptr));
+    gst_structure_free(props);
     g_free(displayName);
     auto *sink = gst_element_factory_make("fakesink", name);
     g_object_set(sink, "sync", TRUE, nullptr);
@@ -174,14 +177,19 @@ struct TestAudioProvider { GstDeviceProvider parent; };
 struct TestAudioProviderClass { GstDeviceProviderClass parent; };
 G_DEFINE_TYPE(TestAudioProvider, test_audio_provider, GST_TYPE_DEVICE_PROVIDER)
 static bool connected = true;
+static bool duplicateUsb = false;
 static GList *probeOutputs(GstDeviceProvider *)
 {
     GList *devices = nullptr;
     auto *caps = gst_caps_from_string("audio/x-raw");
     if (connected) {
-        for (const auto *name : {"Test Speakers", "Test USB"}) {
-            auto *properties = gst_structure_new("test-output", "is-default", G_TYPE_BOOLEAN,
-                                                 qstrcmp(name, "Test Speakers") == 0, nullptr);
+        for (const auto *id : {"speakers", "usb-one", "usb-two"}) {
+            if (!duplicateUsb && qstrcmp(id, "usb-two") == 0)
+                continue;
+            const bool speakers = qstrcmp(id, "speakers") == 0;
+            const auto *name = speakers ? "Test Speakers" : "Test USB";
+            auto *properties = gst_structure_new("test-output", "unique-id", G_TYPE_STRING, id,
+                                                 "is-default", G_TYPE_BOOLEAN, speakers, nullptr);
             auto *device = GST_DEVICE(g_object_new(test_audio_device_get_type(),
                 "display-name", name, "device-class", "Audio/Sink", "caps", caps,
                 "properties", properties, nullptr));
@@ -836,6 +844,7 @@ static void checkKaraokeSilenceHandoff(const QString &audio, const QString &cdg,
 }
 
 struct MediaBackendTestAccess {
+    static GstElement *output(const MediaBackend &backend) { return backend.m_audioSink; }
     static GstElement *pipeline(const MediaBackend &backend, bool graphics)
     {
         return graphics ? backend.m_cdgPipeline : backend.m_pipeline;
@@ -1195,6 +1204,181 @@ static void checkPlaybackErrorRecovery(const QString &audio, const QString &cdg,
     backend.rawStop();
 }
 
+static void checkStrictOutputSelection(const QString &audio)
+{
+    Settings settings;
+    settings.setAudioOutputBmFollowsKaraoke(false);
+    settings.setAudioOutputDevice("0");
+    settings.setAudioOutputDeviceBm({});
+    settings.setAudioOutputDeviceSfx({});
+    require(settings.audioOutputDevice().isEmpty() && settings.audioOutputDeviceBm().isEmpty() &&
+            settings.audioOutputDeviceSfx().isEmpty(), "Unset routes must never imply Default");
+    MediaBackend player(nullptr, "Unconfigured", MediaBackend::Karaoke);
+    player.setMedia(audio);
+    QSignalSpy lost(&player, &MediaBackend::audioOutputLost);
+    player.play();
+    require(lost.size() == 1 && player.outputRecoveryPending() && player.activeAudioOutputDevice().isEmpty() &&
+            hasNativeState(MediaBackendTestAccess::pipeline(player, false), GST_STATE_NULL),
+            "An unset preference must hold playback with no automatic sink");
+    player.stop(true);
+    require(!player.outputRecoveryPending(), "Stop must cancel pending output recovery");
+    player.setAudioOutputDevice("Default");
+    require(player.activeAudioOutputDevice() == "Default" && player.activeAudioOutputDeviceId().isEmpty(),
+            "Explicit Default must remain selectable");
+    player.setAudioOutputDevice(MediaBackend::AudioOutputDevice{"missing-id", "Test USB"});
+    player.play();
+    require(player.outputRecoveryPending() && lost.size() == 2 &&
+            hasNativeState(MediaBackendTestAccess::pipeline(player, false), GST_STATE_NULL),
+            "A stale ID must not use a same-name device or a previously attached default");
+    player.setAudioOutputDevice("Test Speakers");
+    player.retryAudioOutput();
+    waitFor([&] { return player.state() == MediaBackend::PlayingState && !player.outputRecoveryPending(); },
+            3000, "An explicit replacement should recover a blocked start");
+    player.stop(true);
+
+    settings.setAudioOutputDevice("Test USB");
+    duplicateUsb = true;
+    MediaBackend ambiguous(nullptr, "Duplicate names", MediaBackend::Karaoke);
+    ambiguous.setMedia(audio);
+    ambiguous.play();
+    require(ambiguous.outputRecoveryPending() && settings.audioOutputDeviceId().isEmpty(),
+            "An ambiguous legacy name must require an explicit choice");
+    settings.setAudioOutputDevice("Test USB", "usb-two");
+    ambiguous.setAudioOutputDevice(MediaBackend::AudioOutputDevice{"usb-two", "Test USB"});
+    ambiguous.retryAudioOutput();
+    waitFor([&] { return ambiguous.state() == MediaBackend::PlayingState; }, 3000,
+            "A unique ID must disambiguate duplicate display names");
+    require(ambiguous.activeAudioOutputDeviceId() == "usb-two", "Selected the wrong duplicate device");
+    ambiguous.stop(true);
+    duplicateUsb = false;
+
+    settings.setAudioOutputDevice("Test USB");
+    settings.setAudioOutputBmFollowsKaraoke(true);
+    MediaBackend migrated(nullptr, "Legacy route", MediaBackend::Karaoke);
+    Settings reloaded;
+    require(reloaded.audioOutputDeviceId() == "usb-one" && reloaded.effectiveAudioOutputDeviceBmId() == "usb-one",
+            "An unambiguous legacy name and Follow Karaoke must retain the UID");
+    settings.setAudioOutputDevice("Default");
+    require(settings.audioOutputDeviceId().isEmpty(), "Selecting Default must clear a former explicit UID");
+    settings.setAudioOutputDeviceSfx("Test USB", "missing-id");
+    MediaBackend sfx(nullptr, "Blocked Sounds", MediaBackend::SFX);
+    QSignalSpy errors(&sfx, &MediaBackend::audioError);
+    sfx.setMedia(audio);
+    sfx.play();
+    require(errors.size() == 1 && sfx.isPlaybackStopped() && sfx.activeAudioOutputDevice().isEmpty(),
+            "Sounds must stop instead of substituting an automatic output");
+    settings.setAudioOutputDeviceSfx({});
+    settings.setAudioOutputDevice("Test USB", "usb-one");
+}
+
+static void checkLiveOutputLoss(const QString &audio, const QString &cdg)
+{
+    MediaBackend player(nullptr, "Device loss", cdg.isEmpty() ? MediaBackend::BackgroundMusic : MediaBackend::Karaoke);
+    player.setAudioOutputDevice("Test USB");
+    player.setUseFader(false);
+    if (cdg.isEmpty())
+        player.setMedia(audio);
+    else
+        player.setMediaCdg(cdg, audio);
+    QSignalSpy lost(&player, &MediaBackend::audioOutputLost);
+    QSignalSpy restored(&player, &MediaBackend::audioOutputRestored);
+    QSignalSpy stopped(&player, &MediaBackend::stopCompleted);
+    QSignalSpy errors(&player, &MediaBackend::audioError);
+    player.play();
+    waitFor([&] { return player.state() == MediaBackend::PlayingState && player.position() >= 650; },
+            3000, "The device-loss fixture must be playing");
+    auto *sink = MediaBackendTestAccess::output(player);
+    // Inject both faults between buffers. A synchronized fakesink may
+    // otherwise deliver a handoff for an already accepted, correctly routed
+    // buffer after we change the ID.
+    auto *input = gst_element_get_static_pad(sink, "sink");
+    auto *upstream = gst_pad_get_peer(input);
+    QSemaphore blocked;
+    const auto probe = gst_pad_add_probe(upstream, GST_PAD_PROBE_TYPE_IDLE,
+        +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+            static_cast<QSemaphore *>(data)->release();
+            return GST_PAD_PROBE_OK;
+        }, &blocked, nullptr);
+    require(blocked.tryAcquire(1, 2000), "Could not isolate the child sink");
+    const auto buffers = audiblePreviewBuffers.load();
+    if (!cdg.isEmpty()) {
+        // Force the child-only reopen that bypasses the parent's normal stop/start.
+        const auto opens = selectedOutputOpens.load();
+        require(gst_element_set_state(sink, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE &&
+                gst_element_sync_state_with_parent(sink), "Could not force an internal output reopen");
+        require(selectedOutputOpens > opens, "An internal reopen must have its UID before the device opens");
+    } else {
+        g_object_set(sink, "unique-id", "unwanted-speakers", nullptr);
+    }
+    gst_pad_remove_probe(upstream, probe);
+    gst_object_unref(upstream);
+    gst_object_unref(input);
+    waitFor([&] { return player.outputRecoveryPending(); }, 2000, "Live device drift must hold playback");
+    const auto position = player.position();
+    require(position >= 400 && player.state() == MediaBackend::PausedState &&
+            lost.size() == 1 && stopped.isEmpty() && errors.isEmpty(),
+            "A route failure must retain the playback position without a normal Stop");
+    require(audiblePreviewBuffers == buffers, "No additional audio may reach the mismatched device");
+    connected = false;
+    player.retryAudioOutput();
+    require(lost.size() == 2 && player.outputRecoveryPending() && player.position() == position,
+            "An unavailable output must preserve the recovery point on retry");
+    connected = true;
+    player.audioOutputsChanged();
+    require(player.outputRecoveryPending(), "Reconnection must not automatically start the song");
+    player.retryAudioOutput();
+    waitFor([&] { return !player.outputRecoveryPending() && player.state() == MediaBackend::PlayingState &&
+                           audiblePreviewBuffers > buffers; }, 4000, "Explicit retry must restore the chosen output");
+    require(restored.size() == 1 && stopped.isEmpty() && errors.isEmpty() &&
+            player.activeAudioOutputDeviceId() == "usb-one" && std::abs(player.position() - position) < 500,
+            "Retry must resume near the held position on the original device");
+    if (!cdg.isEmpty()) {
+        gint64 graphics = 0;
+        require(gst_element_query_position(MediaBackendTestAccess::pipeline(player, true), GST_FORMAT_TIME, &graphics) &&
+                    std::abs(player.position() - graphics / qint64(GST_MSECOND)) < 150,
+                "CD+G and audio must resume together");
+    } else {
+        connected = false;
+        require(player.crossfadeTo(audio, 500) && player.outputRecoveryPending() &&
+                !MediaBackendTestAccess::outgoing(player) && player.activeAudioOutputDevice() != "Default",
+                "Failed discovery during crossfade must silence both tracks without using Default");
+        connected = true;
+    }
+    player.stop(true);
+    require(!player.outputRecoveryPending(), "Stopping recovery must discard the saved position");
+}
+
+static void checkPausedOutputRecovery(const QString &audio)
+{
+    MediaBackend player(nullptr, "Paused recovery", MediaBackend::Karaoke);
+    player.setAudioOutputDevice("Test USB");
+    player.setMedia(audio);
+    player.play();
+    waitFor([&] { return player.state() == MediaBackend::PlayingState && player.position() > 300; },
+            3000, "Expected playback before Pause");
+    g_object_set(MediaBackendTestAccess::output(player), "unique-id", "unwanted-speakers", nullptr);
+    player.pause(); // Before the next bus poll.
+    require(player.outputRecoveryPending(), "Pause during a device change must still offer recovery");
+    const auto at = player.position();
+    player.retryAudioOutput();
+    player.setAudioOutputDevice("Test Speakers"); // Before the asynchronous seek finishes.
+    QSignalSpy lost(&player, &MediaBackend::audioOutputLost);
+    waitFor([&] { return !lost.isEmpty(); }, 3000, "Retry must reject a superseded output");
+    require(player.outputRecoveryPending() && player.position() == at, "A changed route must keep the recovery point");
+    player.retryAudioOutput();
+    waitFor([&] { return !player.outputRecoveryPending(); }, 3000, "Unable to recover the paused song");
+    require(player.state() == MediaBackend::PausedState && player.activeAudioOutputDeviceId() == "speakers" &&
+            hasNativeState(MediaBackendTestAccess::pipeline(player, false), GST_STATE_PAUSED),
+            "Retry must preserve a user pause on the new device");
+
+    auto *sink = MediaBackendTestAccess::output(player);
+    auto *error = g_error_new_literal(GST_RESOURCE_ERROR, GST_RESOURCE_ERROR_WRITE, "Output disconnected");
+    gst_element_post_message(sink, gst_message_new_error(GST_OBJECT(sink), error, "test disconnect"));
+    g_error_free(error);
+    waitFor([&] { return player.outputRecoveryPending(); }, 2000, "A sink error must also hold the paused song");
+    player.stop(true);
+}
+
 static void checkOutputReopen(const QString &filename, const QString &cdg, MediaBackend::MediaType type)
 {
     MediaBackend backend(nullptr, "Output reopen test", type);
@@ -1427,6 +1611,7 @@ static void checkPreviewAudio(const QString &cdgFilename)
     });
     require(settings.previewAudioOutputDevice().isEmpty() && settings.previewStartsMuted(),
             "Preview must default to None and Start previews muted");
+    settings.setAudioOutputBmFollowsKaraoke(false);
     settings.setAudioOutputDevice("Default");
     settings.setAudioOutputDeviceBm("Test Speakers");
     require(MediaBackend::getPreviewOutputDevices({}) == QStringList{"Test USB"},
@@ -1569,56 +1754,6 @@ int main(int argc, char **argv)
         checkVideoSettingsReuse();
         checkSharedRendering();
         checkBackgroundRendering();
-        Settings settings;
-        settings.setAudioOutputDevice("Default");
-        settings.setAudioOutputDeviceBm("Default");
-        settings.setAudioOutputBmFollowsKaraoke(false);
-        MediaBackend karaoke(nullptr, "Test karaoke", MediaBackend::Karaoke);
-        MediaBackend breaks(nullptr, "Test breaks", MediaBackend::BackgroundMusic);
-        require(karaoke.getOutputDevices() == QStringList{"Default", "Test Speakers", "Test USB"},
-                "Outputs must include real choices and exclude inputs");
-        karaoke.setAudioOutputDevice("Test Speakers");
-        breaks.setAudioOutputDevice("Test USB");
-        require(created == QStringList{"Test Speakers", "Test USB"},
-                "Each backend must create its own selected device sink");
-        karaoke.play();
-        karaoke.setAudioOutputDevice("Test USB");
-        require(created.size() == 2, "Selection must not replace a running sink");
-        karaoke.rawStop();
-        karaoke.play();
-        require(created.size() == 3 && created.last() == "Test USB",
-                "Pending selection must apply on restart");
-        karaoke.rawStop();
-        karaoke.setAudioOutputDevice("Default");
-        karaoke.setAudioOutputDevice("Test Speakers");
-        require(created.size() == 4, "Returning from Default must allow explicit selection");
-        connected = false;
-        require(karaoke.getOutputDevices() == QStringList{"Default"},
-                "Reopening Settings must refresh disconnected devices");
-        karaoke.setAudioOutputDevice("Unavailable output");
-        require(created.size() == 4, "Missing outputs must fall back to Default");
-        connected = true;
-        settings.setAudioOutputDevice("Test USB");
-        MediaBackend restored(nullptr, "Test restored", MediaBackend::Karaoke);
-        require(created.size() == 5 && created.last() == "Test USB",
-                "Startup must apply the saved output choice");
-        settings.setAudioOutputDeviceBm("Test Speakers");
-        settings.setAudioOutputBmFollowsKaraoke(true);
-        Settings savedSettings;
-        require(savedSettings.audioOutputBmFollowsKaraoke(), "Follow preference must persist");
-        MediaBackend following(nullptr, "Test following", MediaBackend::BackgroundMusic);
-        require(created.size() == 6 && created.last() == "Test USB",
-                "Break Music must start on the karaoke output when following");
-        settings.setAudioOutputDevice("Default");
-        require(settings.effectiveAudioOutputDeviceBm() == "Default",
-                "Follow mode must reflect changes to the karaoke output");
-        following.setAudioOutputDevice(settings.effectiveAudioOutputDeviceBm());
-        require(settings.audioOutputDeviceBm() == "Test Speakers",
-                "Following must preserve the independent Break Music choice");
-        settings.setAudioOutputBmFollowsKaraoke(false);
-        following.setAudioOutputDevice(settings.effectiveAudioOutputDeviceBm());
-        require(created.size() == 7 && created.last() == "Test Speakers",
-                "Disabling follow must restore the independent output");
         QTemporaryDir temporary;
         require(temporary.isValid(), "Cannot create temporary audio directory");
         const auto libraryPath = temporary.filePath("openkj.sqlite");
@@ -1660,6 +1795,59 @@ int main(int argc, char **argv)
         const auto quiet = temporary.filePath("quiet.wav");
         const auto shortCrossfade = temporary.filePath("short-crossfade.wav");
         makeTestWave(filename, 12000);
+        Settings settings;
+        settings.setAudioOutputDevice("Default");
+        settings.setAudioOutputDeviceBm("Default");
+        settings.setAudioOutputBmFollowsKaraoke(false);
+        MediaBackend karaoke(nullptr, "Test karaoke", MediaBackend::Karaoke);
+        MediaBackend breaks(nullptr, "Test breaks", MediaBackend::BackgroundMusic);
+        require(karaoke.getOutputDevices() == QStringList{"Default", "Test Speakers", "Test USB"},
+                "Outputs must include real choices and exclude inputs");
+        karaoke.setAudioOutputDevice("Test Speakers");
+        breaks.setAudioOutputDevice("Test USB");
+        require(created == QStringList{"Test Speakers", "Test USB"},
+                "Each backend must create its own selected device sink");
+        karaoke.setMedia(filename);
+        karaoke.play();
+        waitFor([&] { return karaoke.state() == MediaBackend::PlayingState; }, 3000, "Expected karaoke to play");
+        karaoke.setAudioOutputDevice("Test USB");
+        require(created.size() == 2, "Selection must not replace a running sink");
+        karaoke.rawStop();
+        karaoke.play();
+        require(created.size() == 3 && created.last() == "Test USB",
+                "Pending selection must apply on restart");
+        karaoke.rawStop();
+        karaoke.setAudioOutputDevice("Default");
+        karaoke.setAudioOutputDevice("Test Speakers");
+        require(created.size() == 4, "Returning from Default must allow explicit selection");
+        connected = false;
+        require(karaoke.getOutputDevices() == QStringList{"Default"},
+                "Reopening Settings must refresh disconnected devices");
+        karaoke.setAudioOutputDevice("Unavailable output");
+        require(created.size() == 4 && karaoke.activeAudioOutputDevice() != "Default",
+                "Missing outputs must never switch to Default");
+        connected = true;
+        settings.setAudioOutputDevice("Test USB");
+        MediaBackend restored(nullptr, "Test restored", MediaBackend::Karaoke);
+        require(created.size() == 5 && created.last() == "Test USB",
+                "Startup must apply the saved output choice");
+        settings.setAudioOutputDeviceBm("Test Speakers");
+        settings.setAudioOutputBmFollowsKaraoke(true);
+        Settings savedSettings;
+        require(savedSettings.audioOutputBmFollowsKaraoke(), "Follow preference must persist");
+        MediaBackend following(nullptr, "Test following", MediaBackend::BackgroundMusic);
+        require(created.size() == 6 && created.last() == "Test USB",
+                "Break Music must start on the karaoke output when following");
+        settings.setAudioOutputDevice("Default");
+        require(settings.effectiveAudioOutputDeviceBm() == "Default",
+                "Follow mode must reflect changes to the karaoke output");
+        following.setAudioOutputDevice(settings.effectiveAudioOutputDeviceBm());
+        require(settings.audioOutputDeviceBm() == "Test Speakers",
+                "Following must preserve the independent Break Music choice");
+        settings.setAudioOutputBmFollowsKaraoke(false);
+        following.setAudioOutputDevice(settings.effectiveAudioOutputDeviceBm());
+        require(created.size() == 7 && created.last() == "Test Speakers",
+                "Disabling follow must restore the independent output");
         makeTestWave(loud, 28000);
         makeTestWave(quiet, 500);
         makeTestWave(shortCrossfade, 12000, 32000);
@@ -1803,6 +1991,10 @@ int main(int argc, char **argv)
         checkPlaybackErrorRecovery(filename, cdgFilename, {});
         checkSharedVideoFrames(filename, cdgFilename);
         makeTestWave(loud, 28000);
+        checkStrictOutputSelection(filename);
+        checkLiveOutputLoss(filename, {});
+        checkLiveOutputLoss(filename, cdgFilename);
+        checkPausedOutputRecovery(filename);
         checkOutputReopen(filename, {}, MediaBackend::Karaoke);
         checkOutputReopen(filename, {}, MediaBackend::BackgroundMusic);
         checkOutputReopen(filename, cdgFilename, MediaBackend::VideoPreview);

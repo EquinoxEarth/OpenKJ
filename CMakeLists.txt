@@ -118,6 +118,9 @@ set(SOURCE_FILES
         src/bundledruntime.h
         src/dlgaddsong.cpp
         src/mediabackend.cpp
+        src/mediaoutput.cpp
+        src/audiooutputguard.cpp
+        src/audiooutputguard.h
         src/audionormalization.cpp
         src/librarynormalizationscan.cpp
         src/librarycatalog.cpp
@@ -468,6 +471,7 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
 
     add_executable(openkj-audio-outputs-test
         packaging/audio_outputs_test.cpp
+        src/mediaoutput.cpp src/audiooutputguard.cpp
         src/mediabackend.cpp src/audionormalization.cpp src/trackgaincache.cpp
         src/librarynormalizationscan.cpp
         src/mzarchive.cpp src/audiofader.cpp src/recordingmix.cpp
@@ -475,7 +479,7 @@ if(OPENKJ_BUILD_SMOKE_TESTS)
         src/videodisplay.cpp src/volslider.cpp src/xbrz.cpp src/settings.cpp src/simplecrypt.cpp)
     target_link_libraries(openkj-audio-outputs-test PRIVATE ${LIBRARIES} Qt6::Test)
     add_test(NAME audio-outputs COMMAND openkj-audio-outputs-test)
-    set_tests_properties(audio-outputs PROPERTIES TIMEOUT 45 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(audio-outputs PROPERTIES TIMEOUT 75 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(openkj-audio-recorder-test
         packaging/audio_recorder_test.cpp src/audiorecorder.cpp src/recordingmix.cpp src/settings.cpp src/simplecrypt.cpp)
     target_link_libraries(openkj-audio-recorder-test PRIVATE Qt6::Test Qt6::Widgets Qt6::Multimedia spdlog::spdlog ${GSTREAMER_LIBRARIES})
@@ -602,7 +606,11 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
             INSTALL_RPATH "@executable_path/../Frameworks"
             )
     target_compile_definitions(openkj PRIVATE OPENKJ_HAVE_TRACK_KEY)
-    target_link_libraries(openkj PRIVATE openkj-analytics-data ${LIBRARIES} PkgConfig::KEYFINDER)
+    target_link_libraries(openkj PRIVATE openkj-analytics-data ${LIBRARIES} PkgConfig::KEYFINDER
+        "-framework CoreAudio" "-framework CoreFoundation")
+    if(TARGET openkj-audio-outputs-test)
+        target_link_libraries(openkj-audio-outputs-test PRIVATE "-framework CoreAudio" "-framework CoreFoundation")
+    endif()
     target_include_directories(openkj PRIVATE
             src
             ${taglib_SOURCE_DIR}/taglib/toolkit

@@ -37,6 +37,8 @@
 #include <QTimer>
 #include <QScreen>
 #include <QSignalBlocker>
+#include <QStandardItemModel>
+#include <QHash>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -137,7 +139,6 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
     ui->cbxRotShowNextSong->setChecked(m_settings.rotationShowNextSong());
     ui->checkBoxCdgPrescaling->setChecked(m_settings.cdgPrescalingEnabled());
     ui->checkBoxCurrentSingerTop->setChecked(m_settings.rotationAltSortOrder());
-    audioOutputDevices = kAudioBackend.getOutputDevices();
     ui->checkBoxNormalizeKaraoke->setChecked(m_settings.normalizeKaraokeAudio());
     ui->checkBoxNormalizeBreakMusic->setChecked(m_settings.normalizeBreakMusicAudio());
     connect(ui->checkBoxNormalizeKaraoke, &QCheckBox::toggled, this, [this](bool enabled) {
@@ -149,25 +150,17 @@ DlgSettings::DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBacken
         m_settings.setNormalizeBreakMusicAudio(enabled);
         bmAudioBackend.setAudioNormalizationEnabled(enabled);
     });
-    const auto outputHint = tr("Output changes take effect after playback is stopped and started again.");
+    const auto outputHint = tr("Changes apply after stopping and starting playback. "
+                               "Only Default follows the system output.");
     ui->comboBoxKAudioDevices->setToolTip(outputHint);
     ui->comboBoxBAudioDevices->setToolTip(outputHint);
-    ui->comboBoxKAudioDevices->addItems(audioOutputDevices);
     ui->checkBoxShowAddDlgOnDbDblclk->setChecked(m_settings.dbDoubleClickAddsSong());
-    int selDevice = audioOutputDevices.indexOf(m_settings.audioOutputDevice());
-    if (selDevice == -1) {
-        ui->comboBoxKAudioDevices->setCurrentIndex(0);
-    } else {
-        ui->comboBoxKAudioDevices->setCurrentIndex(selDevice);
-    }
-    ui->comboBoxBAudioDevices->addItems(audioOutputDevices);
     ui->checkBoxBreakOutputFollowsKaraoke->setChecked(m_settings.audioOutputBmFollowsKaraoke());
-    updateBreakMusicOutput();
     ui->comboBoxPreviewAudioDevices->setToolTip(tr("Output changes apply when you open a preview."));
     ui->checkBoxPreviewStartsMuted->setChecked(m_settings.previewStartsMuted());
-    updatePreviewAudioOutput();
+    refreshAudioOutputs();
     auto *mediaDevices = new QMediaDevices(this);
-    connect(mediaDevices, &QMediaDevices::audioOutputsChanged, this, &DlgSettings::updatePreviewAudioOutput);
+    connect(mediaDevices, &QMediaDevices::audioOutputsChanged, this, &DlgSettings::refreshAudioOutputs);
     ui->checkBoxProgressiveSearch->setChecked(m_settings.progressiveSearchEnabled());
     ui->horizontalSliderTickerSpeed->setValue(m_settings.tickerSpeed());
     QString ss = ui->pushButtonTextColor->styleSheet();
@@ -1347,41 +1340,112 @@ void DlgSettings::on_checkBoxProgressiveSearch_toggled(bool checked) {
     m_settings.setProgressiveSearchEnabled(checked);
 }
 
+void DlgSettings::focusAudioOutput(bool breakMusic)
+{
+    ui->tabWidgetMain->setCurrentWidget(ui->tabWidgetPage1);
+    ui->tabWidget->setCurrentWidget(breakMusic ? ui->tabBreakMusic : ui->tabKaraoke);
+    if (breakMusic && ui->checkBoxBreakOutputFollowsKaraoke->isChecked())
+        ui->checkBoxBreakOutputFollowsKaraoke->setFocus();
+    else
+        (breakMusic ? ui->comboBoxBAudioDevices : ui->comboBoxKAudioDevices)->setFocus();
+}
+
+bool DlgSettings::populateAudioOutputs(QComboBox *combo, const QList<MediaBackend::AudioOutputDevice> &devices,
+                                       const MediaBackend::AudioOutputDevice &saved, bool preview)
+{
+    const QSignalBlocker blocker(combo);
+    combo->clear();
+    combo->setPlaceholderText(tr("Choose an audio output…"));
+    if (preview)
+        combo->addItem(tr("None"), QString{});
+    else
+        combo->addItem(tr("Default"), QStringLiteral("Default"));
+    int selected = saved.name == combo->itemData(0).toString() ? 0 : -1;
+
+    QHash<QString, int> counts;
+    for (const auto &device : devices)
+        ++counts[device.name];
+    auto *model = static_cast<QStandardItemModel *>(combo->model());
+    QHash<QString, int> numbers;
+    for (const auto &device : devices) {
+        const bool duplicate = counts.value(device.name) > 1;
+        QString label = device.name;
+        if (duplicate) {
+            label = tr("%1 (%2)").arg(device.name).arg(++numbers[device.name]);
+            if (!device.id.isEmpty())
+                label += " · " + device.id.right(8);
+        }
+        const int index = combo->count();
+        combo->addItem(label, device.name);
+        combo->setItemData(index, device.id, Qt::UserRole + 1);
+        if (duplicate && device.id.isEmpty()) {
+            model->item(index)->setEnabled(false);
+            model->item(index)->setToolTip(tr("This device has no unique ID. Give it a unique name to select it."));
+            continue;
+        }
+        if (!device.id.isEmpty())
+            model->item(index)->setToolTip(device.id);
+        if (saved.id.isEmpty() ? (!duplicate && saved.name == device.name) : saved.id == device.id)
+            selected = index;
+    }
+    const bool available = selected > 0;
+    if (selected < 0 && !saved.name.isEmpty()) {
+        selected = combo->count();
+        const auto label = saved.id.isEmpty() && counts.value(saved.name) > 1
+            ? tr("%1 (Choose a device)").arg(saved.name) : tr("%1 (Unavailable)").arg(saved.name);
+        combo->addItem(label, saved.name);
+        combo->setItemData(selected, saved.id, Qt::UserRole + 1);
+        model->item(selected)->setEnabled(false);
+        model->item(selected)->setToolTip(tr("Reconnect this device or choose another output."));
+    }
+    combo->setCurrentIndex(selected);
+    return available;
+}
+
+MediaBackend::AudioOutputDevice DlgSettings::audioOutputAt(const QComboBox *combo, int index)
+{
+    return {combo->itemData(index, Qt::UserRole + 1).toString(), combo->itemData(index).toString()};
+}
+
+void DlgSettings::refreshAudioOutputs()
+{
+    audioOutputDevices = MediaBackend::outputDevices();
+    populateAudioOutputs(ui->comboBoxKAudioDevices, audioOutputDevices,
+                         {m_settings.audioOutputDeviceId(), m_settings.audioOutputDevice()});
+    updateBreakMusicOutput(false);
+    updatePreviewAudioOutput();
+}
+
 void DlgSettings::on_comboBoxKAudioDevices_currentIndexChanged(int index) {
     if (!m_pageSetupDone || index < 0)
         return;
-    QString device = ui->comboBoxKAudioDevices->itemText(index);
-    if (m_settings.audioOutputDevice() == device)
-        return;
-    qInfo() << "Changing karaoke audio output device to: " << index << ")" << device;
-    m_settings.setAudioOutputDevice(device);
+    const auto device = audioOutputAt(ui->comboBoxKAudioDevices, index);
+    qInfo() << "Changing karaoke audio output device to" << device.name;
+    m_settings.setAudioOutputDevice(device.name, device.id);
     emit audioOutputRoutingChanged();
     kAudioBackend.setAudioOutputDevice(device);
     if (m_settings.audioOutputBmFollowsKaraoke())
-        updateBreakMusicOutput();
+        updateBreakMusicOutput(true);
     updatePreviewAudioOutput();
 }
 
 void DlgSettings::on_comboBoxBAudioDevices_currentIndexChanged(int index) {
     if (!m_pageSetupDone || index < 0 || m_settings.audioOutputBmFollowsKaraoke())
         return;
-    QString device = ui->comboBoxBAudioDevices->itemText(index);
-    if (m_settings.audioOutputDeviceBm() == device)
-        return;
-    qInfo() << "Changing break music audio output device to: " << index << ")" << device;
-    m_settings.setAudioOutputDeviceBm(device);
+    const auto device = audioOutputAt(ui->comboBoxBAudioDevices, index);
+    qInfo() << "Changing break music audio output device to" << device.name;
+    m_settings.setAudioOutputDeviceBm(device.name, device.id);
     emit audioOutputRoutingChanged();
     bmAudioBackend.setAudioOutputDevice(device);
     updatePreviewAudioOutput();
 }
 
-void DlgSettings::updateBreakMusicOutput() {
-    const QSignalBlocker blocker(ui->comboBoxBAudioDevices);
-    const auto device = m_settings.effectiveAudioOutputDeviceBm();
-    const int index = audioOutputDevices.indexOf(device);
-    ui->comboBoxBAudioDevices->setCurrentIndex(index < 0 ? 0 : index);
+void DlgSettings::updateBreakMusicOutput(bool apply) {
+    const MediaBackend::AudioOutputDevice device{m_settings.effectiveAudioOutputDeviceBmId(),
+                                                 m_settings.effectiveAudioOutputDeviceBm()};
+    populateAudioOutputs(ui->comboBoxBAudioDevices, audioOutputDevices, device);
     ui->comboBoxBAudioDevices->setEnabled(!m_settings.audioOutputBmFollowsKaraoke());
-    if (m_pageSetupDone)
+    if (apply)
         bmAudioBackend.setAudioOutputDevice(device);
 }
 
@@ -1390,28 +1454,23 @@ void DlgSettings::on_checkBoxBreakOutputFollowsKaraoke_toggled(bool checked) {
         return;
     m_settings.setAudioOutputBmFollowsKaraoke(checked);
     emit audioOutputRoutingChanged();
-    updateBreakMusicOutput();
+    updateBreakMusicOutput(true);
     updatePreviewAudioOutput();
 }
 
 void DlgSettings::updatePreviewAudioOutput() {
-    auto *combo = ui->comboBoxPreviewAudioDevices;
-    const QSignalBlocker blocker(combo);
-    combo->clear();
-    combo->addItem(tr("None"), QString());
-    const auto outputs = MediaBackend::getPreviewOutputDevices(
+    const auto outputs = MediaBackend::previewOutputDevices(
         {kAudioBackend.activeAudioOutputDevice(), bmAudioBackend.activeAudioOutputDevice()});
-    for (const auto &output : outputs)
-        combo->addItem(output, output);
-    const int index = combo->findData(m_settings.previewAudioOutputDevice());
-    combo->setCurrentIndex(qMax(0, index));
-    ui->checkBoxPreviewStartsMuted->setEnabled(index > 0);
+    const bool available = populateAudioOutputs(ui->comboBoxPreviewAudioDevices, outputs,
+        {m_settings.previewAudioOutputDeviceId(), m_settings.previewAudioOutputDevice()}, true);
+    ui->checkBoxPreviewStartsMuted->setEnabled(available);
 }
 
 void DlgSettings::on_comboBoxPreviewAudioDevices_currentIndexChanged(int index) {
     if (!m_pageSetupDone || index < 0)
         return;
-    m_settings.setPreviewAudioOutputDevice(ui->comboBoxPreviewAudioDevices->itemData(index).toString());
+    const auto device = audioOutputAt(ui->comboBoxPreviewAudioDevices, index);
+    m_settings.setPreviewAudioOutputDevice(device.name, device.id);
     emit audioOutputRoutingChanged();
     ui->checkBoxPreviewStartsMuted->setEnabled(index > 0);
 }

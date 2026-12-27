@@ -100,7 +100,7 @@ private:
     QString m_curTitle;
     QString m_kAANextSongPath;
     SoundsGrid *m_soundsGrid{};
-    QFutureWatcher<QStringList> *m_soundOutputProbe{};
+    QFutureWatcher<QList<MediaBackend::AudioOutputDevice>> *m_soundOutputProbe{};
     bool m_soundOutputsChangedDuringProbe{false};
     SfxEntryList m_sounds;
     int m_playingSoundRow{-1};
@@ -255,10 +255,12 @@ private:
     void updateIcons();
     void setupShortcuts();
     void setupConnections();
+    void setupAudioOutputRecovery();
+    void openSettings(MediaBackend *output);
     void setupBreakMusicPanel();
     void setupSoundsPanel();
     void refreshSoundOutputs();
-    void updateSoundOutputs(const QStringList &devices);
+    void updateSoundOutputs(const QList<MediaBackend::AudioOutputDevice> &devices);
     void saveSounds();
     void loadSettings();
     void updateMainWindowVideoPreview(bool visible);
@@ -282,6 +284,9 @@ private:
 public:
     explicit MainWindow(const QSqlDatabase &database, QWidget *parent = nullptr);
     ~MainWindow() override;
+
+signals:
+    void audioOutputSelectionChanged();
 
 private slots:
     void search();

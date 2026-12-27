@@ -27,6 +27,7 @@
 #include <spdlog/spdlog.h>
 
 std::ostream& operator<<(std::ostream& os, const QString& s);
+namespace okj { class AudioOutputGuard; }
 
 #define STUP 1.0594630943592952645618252949461
 #define STDN 0.94387431268169349664191315666784
@@ -64,6 +65,7 @@ public:
     struct AudioOutputDevice {
         QString id;
         QString name;
+        bool isDefault{false};
     };
 
     explicit MediaBackend(QObject *parent, QString objectName, MediaType type);
@@ -75,9 +77,15 @@ public:
     bool hasVideo() { return m_hasVideo; }
     bool isSilent();
     void setAccelType(const accel &type=accel::XVideo) {}
-    void setAudioOutputDevice(const AudioOutputDevice &device);
+    void setAudioOutputDevice(const AudioOutputDevice &device, bool applyImmediately = true);
     void setAudioOutputDevice(const QString &deviceName, bool applyImmediately = true);
     QString activeAudioOutputDevice() const { return m_activeOutputDevice; }
+    QString activeAudioOutputDeviceId() const { return m_outputDeviceId; }
+    static QList<AudioOutputDevice> outputDevices();
+    static QList<AudioOutputDevice> previewOutputDevices(const QStringList &activeOutputs);
+    bool outputRecoveryPending() const { return m_recovery.has_value(); }
+    void retryAudioOutput();
+    void audioOutputsChanged();
     bool hasPreviewAudioOutput() const;
     void setAudioNormalizationEnabled(bool enabled);
     // Returns a referenced pad after the karaoke DSP and before live volume.
@@ -165,10 +173,27 @@ private:
 
     QString m_filename;
     QString m_cdgFilename;
-    QString m_requestedOutputDevice{"Default"};
-    QString m_activeOutputDevice{"Default"};
-    QByteArray m_outputDeviceId;
-    void applyAudioOutputDevice();
+    AudioOutputDevice m_requestedOutput;
+    QString m_activeOutputDevice;
+    QString m_outputDeviceId;
+    bool m_audioBinReady{false};
+    bool m_playRequested{false};
+    qint64 m_lastPositionMs{0};
+    struct OutputRecovery {
+        qint64 position, duration;
+        bool resume;
+        QString reason;
+        bool retrying{false};
+    };
+    std::optional<OutputRecovery> m_recovery;
+    std::shared_ptr<okj::AudioOutputGuard> m_outputGuard, m_outgoingGuard;
+    QString m_routeError;
+    bool applyAudioOutputDevice();
+    bool ensureAudioOutput();
+    void saveResolvedOutput();
+    void holdForAudioOutput(const QString &reason);
+    bool checkAudioOutputs(bool opening = false);
+    void logAudioWarning(GstMessage *message, bool outgoing);
 
     QTimer m_eventTimer;
     QTimer m_cdgTempoTimer;
@@ -288,6 +313,7 @@ private:
         GstStateChangeReturn audio, cdg;
         bool cancelled;
         qint64 elapsedMs;
+        std::shared_ptr<GstMessage> error;
     };
     QFutureWatcher<CdgStateResult> m_cdgStateWatcher{this};
     std::shared_ptr<std::atomic<quint64>> m_cdgStateRevision = std::make_shared<std::atomic<quint64>>(0);
@@ -350,6 +376,8 @@ signals:
     void crossfadeRequested(qint64 durationMs);
     void pitchChanged(const int key);
     void audioError(const QString &msg);
+    void audioOutputLost(const QString &device, const QString &reason);
+    void audioOutputRestored();
 };
 
 #endif // MEDIABACKEND_H

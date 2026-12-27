@@ -1432,14 +1432,49 @@ void Settings::setBreakMusicCrossfadeSeconds(double seconds)
                        std::isfinite(seconds) ? qBound(0.0, seconds, 30.0) : 2.0);
 }
 
+namespace {
+QString outputName(const QString &name)
+{
+    // Older versions used 0 for an unset device. Only an explicit Default
+    // should authorize playback on the system output.
+    return name == "0" || name.trimmed().isEmpty() ? QString{} : name;
+}
+
+QString outputId(const QSettings &settings, const QString &key)
+{
+    const auto name = outputName(settings.value(key).toString());
+    return name.isEmpty() || name == "Default" ? QString{} : settings.value(key + "Id").toString();
+}
+
+void saveOutput(QSettings &settings, const QString &key, const QString &device, const QString &id)
+{
+    const auto name = outputName(device);
+    settings.setValue(key, name);
+    if (name.isEmpty() || name == "Default" || id.isEmpty())
+        settings.remove(key + "Id");
+    else
+        settings.setValue(key + "Id", id);
+}
+}
+
 QString Settings::audioOutputDevice()
 {
-    return settings->value("audioOutputDevice", 0).toString();
+    return outputName(settings->value("audioOutputDevice").toString());
+}
+
+QString Settings::audioOutputDeviceId()
+{
+    return outputId(*settings, "audioOutputDevice");
 }
 
 QString Settings::audioOutputDeviceBm()
 {
-    return settings->value("audioOutputDeviceBm", 0).toString();
+    return outputName(settings->value("audioOutputDeviceBm").toString());
+}
+
+QString Settings::audioOutputDeviceBmId()
+{
+    return outputId(*settings, "audioOutputDeviceBm");
 }
 
 bool Settings::audioOutputBmFollowsKaraoke()
@@ -1457,34 +1492,50 @@ QString Settings::effectiveAudioOutputDeviceBm()
     return audioOutputBmFollowsKaraoke() ? audioOutputDevice() : audioOutputDeviceBm();
 }
 
-void Settings::setAudioOutputDevice(QString device)
+QString Settings::effectiveAudioOutputDeviceBmId()
 {
-    settings->setValue("audioOutputDevice", device);
+    return audioOutputBmFollowsKaraoke() ? audioOutputDeviceId() : audioOutputDeviceBmId();
 }
 
-void Settings::setAudioOutputDeviceBm(QString device)
+void Settings::setAudioOutputDevice(const QString &device, const QString &id)
 {
-    settings->setValue("audioOutputDeviceBm", device);
+    saveOutput(*settings, "audioOutputDevice", device, id);
+}
+
+void Settings::setAudioOutputDeviceBm(const QString &device, const QString &id)
+{
+    saveOutput(*settings, "audioOutputDeviceBm", device, id);
 }
 
 QString Settings::audioOutputDeviceSfx()
 {
-    return settings->value("audioOutputDeviceSfx", QStringLiteral("Default")).toString();
+    return outputName(settings->value("audioOutputDeviceSfx").toString());
 }
 
-void Settings::setAudioOutputDeviceSfx(const QString &device)
+QString Settings::audioOutputDeviceSfxId()
 {
-    settings->setValue("audioOutputDeviceSfx", device);
+    return outputId(*settings, "audioOutputDeviceSfx");
+}
+
+void Settings::setAudioOutputDeviceSfx(const QString &device, const QString &id)
+{
+    saveOutput(*settings, "audioOutputDeviceSfx", device, id);
 }
 
 QString Settings::previewAudioOutputDevice()
 {
-    return settings->value("previewAudioOutputDevice").toString();
+    const auto name = outputName(settings->value("previewAudioOutputDevice").toString());
+    return name == "Default" ? QString{} : name;
 }
 
-void Settings::setPreviewAudioOutputDevice(const QString &device)
+QString Settings::previewAudioOutputDeviceId()
 {
-    settings->setValue("previewAudioOutputDevice", device);
+    return outputId(*settings, "previewAudioOutputDevice");
+}
+
+void Settings::setPreviewAudioOutputDevice(const QString &device, const QString &id)
+{
+    saveOutput(*settings, "previewAudioOutputDevice", device == "Default" ? QString{} : device, id);
 }
 
 bool Settings::previewStartsMuted()

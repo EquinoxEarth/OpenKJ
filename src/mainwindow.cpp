@@ -8,12 +8,13 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QSignalBlocker>
-#include <QStandardItemModel>
 #include <QStatusBar>
+#include <QStyle>
 #include <limits>
 #include <QElapsedTimer>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
+#include <QFrame>
 #include <QMenu>
 #include <QInputDialog>
 #include <QFileDialog>
@@ -164,6 +165,8 @@ void MainWindow::setupShortcuts() {
     m_scutBPause.setKey(m_settings.loadShortcutKeySequence("bPause"));
     m_scutBPause.setContext(Qt::ApplicationShortcut);
     connect(&m_scutBPause, &QShortcut::activated, [&]() {
+        if (m_mediaBackendBm.outputRecoveryPending())
+            return;
         auto mediaState = m_mediaBackendBm.state();
         if (mediaState == MediaBackend::PlayingState) {
             m_mediaBackendBm.pause();
@@ -777,6 +780,8 @@ void MainWindow::loadSettings() {
     });
     if (m_settings.bmAutoStart()) {
         QTimer::singleShot(1000, this, [this]() {
+            if (m_shuttingDown || m_mediaBackendBm.outputRecoveryPending())
+                return;
             if (m_tableModelPlaylistSongs.rowCount() > 0)
             {
                 m_tableModelPlaylistSongs.setCurrentPosition(0);
@@ -804,7 +809,125 @@ void MainWindow::loadSettings() {
     });
 }
 
+void MainWindow::setupAudioOutputRecovery()
+{
+    auto *devices = new QMediaDevices(this);
+    connect(devices, &QMediaDevices::audioOutputsChanged, this, [this] {
+        if (m_shuttingDown)
+            return;
+        for (auto *player : {&m_mediaBackendKar, &m_mediaBackendBm, &m_mediaBackendSfx})
+            player->audioOutputsChanged();
+        if (m_soundOutputProbe || ui->comboBoxSfxOutput->count() > 0)
+            refreshSoundOutputs();
+    });
+
+    // Keep both warnings above the host's tabs if a shared mixer disappears.
+    // Each player stays paused independently until the host acts.
+    ui->horizontalLayout_19->setDirection(QBoxLayout::TopToBottom);
+    for (auto *player : {&m_mediaBackendKar, &m_mediaBackendBm}) {
+        const bool karaoke = player == &m_mediaBackendKar;
+        const auto role = karaoke ? tr("Karaoke") : tr("Break Music");
+        auto *banner = new QFrame(ui->centralWidget);
+        banner->setObjectName(karaoke ? "karaokeOutputRecovery" : "breakMusicOutputRecovery");
+        banner->setFrameShape(QFrame::StyledPanel);
+        banner->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
+        auto *row = new QHBoxLayout(banner);
+        row->setContentsMargins(10, 6, 10, 6);
+        auto *icon = new QLabel(banner);
+        icon->setPixmap(style()->standardIcon(QStyle::SP_MessageBoxWarning).pixmap(28, 28));
+        row->addWidget(icon);
+        auto *message = new QVBoxLayout;
+        message->setSpacing(2);
+        auto *title = new QLabel(banner);
+        auto bold = title->font();
+        bold.setBold(true);
+        title->setFont(bold);
+        title->setTextFormat(Qt::PlainText);
+        message->addWidget(title);
+        auto *details = new QLabel(banner);
+        details->setTextFormat(Qt::PlainText);
+        details->setWordWrap(true);
+        message->addWidget(details);
+        row->addLayout(message, 1);
+        auto *choose = new QPushButton(tr("Choose Output…"), banner);
+        auto *retry = new QPushButton(banner);
+        auto *stop = new QPushButton(tr("Stop"), banner);
+        choose->setAccessibleName(tr("Choose %1 output").arg(role));
+        stop->setAccessibleName(tr("Stop %1").arg(role));
+        row->addWidget(choose);
+        row->addWidget(retry);
+        row->addWidget(stop);
+        ui->horizontalLayout_19->insertWidget(karaoke ? 0 : 1, banner);
+        banner->hide();
+
+        const auto updateRetry = [this, karaoke, retry, role] {
+            const auto device = karaoke ? m_settings.audioOutputDevice() : m_settings.effectiveAudioOutputDeviceBm();
+            const auto name = retry->fontMetrics().elidedText(device, Qt::ElideMiddle, 180);
+            retry->setText(device.isEmpty() ? tr("Retry") : tr("Retry %1").arg(name).replace(u'&', QStringLiteral("&&")));
+            retry->setToolTip(device.isEmpty() ? tr("Select an output first.") : tr("Retry output %1").arg(device));
+            retry->setAccessibleName(tr("Retry %1 output %2").arg(role, device));
+            retry->setEnabled(!device.isEmpty());
+        };
+        connect(this, &MainWindow::audioOutputSelectionChanged, banner, updateRetry);
+        connect(choose, &QPushButton::clicked, this, [this, player] { openSettings(player); });
+        connect(retry, &QPushButton::clicked, this, [player, retry] {
+            if (player->outputRecoveryPending()) {
+                retry->setEnabled(false);
+                player->retryAudioOutput();
+            }
+        });
+        connect(stop, &QPushButton::clicked, this, [this, karaoke] {
+            if (karaoke)
+                stopKaraokePlayback();
+            else
+                buttonBmStopClicked();
+        });
+        const auto setPending = [this, karaoke, banner](bool pending) {
+            if (m_shuttingDown)
+                return;
+            banner->setVisible(pending);
+            if (karaoke) {
+                ui->buttonPause->setEnabled(!pending);
+                ui->sliderProgress->setEnabled(!pending);
+                // Tempo changes also schedule a seek. Keep the saved position
+                // stable until the retry completes, including for paused songs.
+                ui->pushButtonTempoDn->setEnabled(!pending && m_karaokePlaybackActive);
+                ui->pushButtonTempoUp->setEnabled(!pending && m_karaokePlaybackActive);
+                m_sliderPositionPressed = false;
+            } else {
+                ui->sliderBmPosition->setEnabled(!pending);
+                m_sliderBmPositionPressed = false;
+                updateBreakMusicControls();
+            }
+        };
+        connect(player, &MediaBackend::audioOutputLost, this,
+                [this, player, karaoke, role, title, details, updateRetry, setPending]
+                (const QString &device, const QString &reason) {
+            if (m_shuttingDown || !player->outputRecoveryPending())
+                return;
+            m_timerTest.stop();
+            if (karaoke) {
+                // A timed intro may still have Break Music audible at this point.
+                m_mediaBackendBm.setSuppressedForKaraoke(true, false);
+                m_timerKaraokeAA.stop();
+                updateAutoplayStatus();
+                cdgWindow->showAlert(false);
+            }
+            title->setText(tr("%1 paused at %2").arg(role, MediaBackend::msToMMSS(player->position())));
+            details->setText(device.isEmpty() ? reason : tr("%1 — %2").arg(device, reason));
+            updateRetry();
+            setPending(true);
+        });
+        connect(player, &MediaBackend::audioOutputRestored, this, [setPending] { setPending(false); });
+        connect(player, &MediaBackend::stateChanged, this, [banner, setPending](MediaBackend::State state) {
+            if (state == MediaBackend::StoppedState && !banner->isHidden())
+                setPending(false);
+        });
+    }
+}
+
 void MainWindow::setupConnections() {
+    setupAudioOutputRecovery();
     connect(m_libraryTab, &LibraryTab::manageSourcesRequested, dbDialog.get(), &DlgDatabase::showNormal);
     connect(ui->btnToggleRotationWindow, &QPushButton::toggled,
             m_rotationDisplay.get(), &RotationDisplay::setDisplayVisible);
@@ -1238,18 +1361,12 @@ void MainWindow::setupSoundsPanel()
 
     ui->comboBoxSfxOutput->setPlaceholderText(tr("Finding audio outputs…"));
     ui->comboBoxSfxOutput->setEnabled(false);
-    m_mediaBackendSfx.setAudioOutputDevice(m_settings.audioOutputDeviceSfx(), false);
     connect(ui->comboBoxSfxOutput, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (index < 0)
             return;
-        const auto device = ui->comboBoxSfxOutput->itemData(index).toString();
-        m_settings.setAudioOutputDeviceSfx(device);
+        const auto device = DlgSettings::audioOutputAt(ui->comboBoxSfxOutput, index);
+        m_settings.setAudioOutputDeviceSfx(device.name, device.id);
         m_mediaBackendSfx.setAudioOutputDevice(device, false);
-    });
-    auto *devices = new QMediaDevices(this);
-    connect(devices, &QMediaDevices::audioOutputsChanged, this, [this] {
-        if (m_soundOutputProbe || ui->comboBoxSfxOutput->count() > 0)
-            refreshSoundOutputs();
     });
 
     const auto setExpanded = [this](bool expanded) {
@@ -1291,9 +1408,10 @@ void MainWindow::refreshSoundOutputs()
         return;
     }
 
-    auto *probe = new QFutureWatcher<QStringList>(this);
+    using Probe = QFutureWatcher<QList<MediaBackend::AudioOutputDevice>>;
+    auto *probe = new Probe(this);
     m_soundOutputProbe = probe;
-    connect(probe, &QFutureWatcher<QStringList>::finished, this, [this, probe] {
+    connect(probe, &Probe::finished, this, [this, probe] {
         m_soundOutputProbe = nullptr;
         probe->deleteLater();
         if (m_shuttingDown)
@@ -1303,28 +1421,13 @@ void MainWindow::refreshSoundOutputs()
         else
             updateSoundOutputs(probe->result());
     });
-    probe->setFuture(QtConcurrent::run([] { return MediaBackend::getOutputDevices(); }));
+    probe->setFuture(QtConcurrent::run([] { return MediaBackend::outputDevices(); }));
 }
 
-void MainWindow::updateSoundOutputs(const QStringList &devices)
+void MainWindow::updateSoundOutputs(const QList<MediaBackend::AudioOutputDevice> &devices)
 {
-    const QSignalBlocker blocker(ui->comboBoxSfxOutput);
-    const auto savedDevice = m_settings.audioOutputDeviceSfx();
-    const bool available = devices.contains(savedDevice);
-    m_mediaBackendSfx.setAudioOutputDevice(available ? savedDevice : QStringLiteral("Default"), false);
-    ui->comboBoxSfxOutput->clear();
-    for (const auto &device : devices) {
-        const auto label = device == QStringLiteral("Default") ? tr("Default") : device;
-        ui->comboBoxSfxOutput->addItem(label, device);
-    }
-    if (!available && !savedDevice.isEmpty()) {
-        ui->comboBoxSfxOutput->addItem(tr("%1 (Unavailable)").arg(savedDevice), savedDevice);
-        auto *model = static_cast<QStandardItemModel *>(ui->comboBoxSfxOutput->model());
-        auto *item = model->item(ui->comboBoxSfxOutput->count() - 1);
-        item->setEnabled(false);
-        item->setToolTip(tr("Using the system default while this device is unavailable."));
-    }
-    ui->comboBoxSfxOutput->setCurrentIndex(qMax(0, ui->comboBoxSfxOutput->findData(savedDevice)));
+    DlgSettings::populateAudioOutputs(ui->comboBoxSfxOutput, devices,
+        {m_settings.audioOutputDeviceSfxId(), m_settings.audioOutputDeviceSfx()});
     ui->comboBoxSfxOutput->setEnabled(true);
 }
 
@@ -1485,6 +1588,8 @@ void MainWindow::initDatabaseWorker() {
 
 
 void MainWindow::restoreBreakMusicVolume() {
+    if (m_mediaBackendKar.outputRecoveryPending())
+        return;
     m_mediaBackendBm.setSuppressedForKaraoke(false, m_settings.bmKCrossFade());
 }
 
@@ -1719,7 +1824,7 @@ void MainWindow::startKaraokePlayback(const KaraokePlaybackRequest &request)
                                                       m_settings.audioUseFaderBm());
         m_startingKaraokePlayback = std::move(selection);
         m_mediaBackendKar.play();
-        if (!m_startingKaraokePlayback && !m_karaokePlaybackActive)
+        if (m_mediaBackendKar.outputRecoveryPending() || (!m_startingKaraokePlayback && !m_karaokePlaybackActive))
             return;
         m_mediaBackendKar.fadeInImmediate();
         m_mediaBackendKar.setTempo(ui->spinBoxTempo->value());
@@ -1921,7 +2026,7 @@ void MainWindow::stopKaraokePlayback()
 }
 
 void MainWindow::buttonPauseClicked() {
-    if (m_pendingKaraokePlayback || m_startingKaraokePlayback)
+    if (m_pendingKaraokePlayback || m_startingKaraokePlayback || m_mediaBackendKar.outputRecoveryPending())
         return;
     if (m_mediaBackendKar.state() == MediaBackend::PausedState) {
         m_mediaBackendKar.play();
@@ -2076,6 +2181,10 @@ void MainWindow::actionImportRegularsTriggered() {
 }
 
 void MainWindow::actionSettingsTriggered() {
+    openSettings(nullptr);
+}
+
+void MainWindow::openSettings(MediaBackend *output) {
     auto settingsDialog = new DlgSettings(m_mediaBackendKar, m_mediaBackendBm, m_songbookApi, this);
     settingsDialog->setModal(true);
 
@@ -2105,6 +2214,7 @@ void MainWindow::actionSettingsTriggered() {
     connect(settingsDialog, &DlgSettings::karaokeAutoAdvanceChanged, ui->actionAutoplay_mode, &QAction::setChecked);
     connect(settingsDialog, &DlgSettings::recordingMixLevelsChanged, &audioRecorder, &AudioRecorder::setMixLevels);
     connect(settingsDialog, &DlgSettings::audioOutputRoutingChanged, this, [this] {
+        emit audioOutputSelectionChanged();
         const QStringList activeOutputs{m_mediaBackendKar.activeAudioOutputDevice(),
                                         m_mediaBackendBm.activeAudioOutputDevice()};
         for (auto *preview : findChildren<DlgVideoPreview *>())
@@ -2166,6 +2276,8 @@ void MainWindow::actionSettingsTriggered() {
     connect(settingsDialog, &DlgSettings::shortcutsChanged, this, &MainWindow::shortcutsUpdated);
 
     settingsDialog->show();
+    if (output)
+        settingsDialog->focusAudioOutput(output == &m_mediaBackendBm);
 }
 
 void MainWindow::songDroppedOnSinger(const int &singerId, const int &songId, const int &dropRow) {
@@ -3294,8 +3406,9 @@ void MainWindow::updateBreakMusicControls()
                               qRound64(m_settings.breakMusicCrossfadeSeconds() * 1000) > 0;
 
     ui->buttonBmPause->setChecked(paused);
+    ui->buttonBmPause->setEnabled(!m_mediaBackendBm.outputRecoveryPending());
     ui->buttonBmCrossfade->setEnabled(canCrossfade);
-    ui->buttonQuickBmPlayPause->setEnabled(active || hasPlaylistSongs);
+    ui->buttonQuickBmPlayPause->setEnabled((active || hasPlaylistSongs) && !m_mediaBackendBm.outputRecoveryPending());
     const auto playPauseIcon = playing ? QStringLiteral("media-playback-pause.svg")
                                        : QStringLiteral("media-playback-start.svg");
     ui->buttonQuickBmPlayPause->setIcon(QIcon(mediaControlIconDirectory(*ui->buttonQuickBmPlayPause) + playPauseIcon));
@@ -3316,7 +3429,8 @@ void MainWindow::startNextBmCrossfade(qint64 durationMs) {
     const auto song = next->get();
     if (m_mediaBackendBm.crossfadeTo(song.path, durationMs)) {
         m_tableModelPlaylistSongs.setCurrentPosition(m_tableModelPlaylistSongs.getSongPositionById(song.id));
-        bmMediaStateChanged(MediaBackend::PlayingState);
+        if (!m_mediaBackendBm.outputRecoveryPending())
+            bmMediaStateChanged(MediaBackend::PlayingState);
     }
 }
 
@@ -3336,6 +3450,8 @@ void MainWindow::tableViewBmPlaylistDoubleClicked(const QModelIndex &index) {
 }
 
 void MainWindow::buttonBmPauseClicked(const bool &checked) {
+    if (m_mediaBackendBm.outputRecoveryPending())
+        return;
     if (checked)
         m_mediaBackendBm.pause();
     else

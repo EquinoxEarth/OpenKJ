@@ -13,6 +13,26 @@
 #include <chrono>
 #include <utility>
 
+namespace {
+std::optional<MediaBackend::AudioOutputDevice> previewOutput(Settings &settings, const QStringList &activeOutputs)
+{
+    const auto name = settings.previewAudioOutputDevice();
+    if (name.isEmpty())
+        return {};
+    const auto id = settings.previewAudioOutputDeviceId();
+    std::optional<MediaBackend::AudioOutputDevice> match;
+    const auto candidates = MediaBackend::previewOutputDevices(activeOutputs);
+    for (const auto &device : candidates) {
+        if (id.isEmpty() ? (name != device.name) : (id != device.id))
+            continue;
+        if (match)
+            return {}; // A legacy name alone cannot distinguish two devices.
+        match = device;
+    }
+    return match;
+}
+}
+
 DlgVideoPreview::DlgVideoPreview(QString mediaFilePath, QWidget *parent, const QStringList &activeOutputs)
     : QDialog(parent), ui(new Ui::DlgVideoPreview), m_mediaFilename(std::move(mediaFilePath))
 {
@@ -21,9 +41,8 @@ DlgVideoPreview::DlgVideoPreview(QString mediaFilePath, QWidget *parent, const Q
     m_mediaBackend.setVideoOutputWidgets({ui->videoDisplay});
     m_mediaBackend.setUseSilenceDetection(false);
     Settings settings;
-    const auto output = settings.previewAudioOutputDevice();
-    if (!output.isEmpty() && MediaBackend::getPreviewOutputDevices(activeOutputs).contains(output))
-        m_mediaBackend.setAudioOutputDevice(output);
+    if (const auto output = previewOutput(settings, activeOutputs))
+        m_mediaBackend.setAudioOutputDevice(*output);
     const bool audioAvailable = m_mediaBackend.hasPreviewAudioOutput();
     ui->toolButtonMute->setEnabled(audioAvailable);
     ui->sliderVolume->setEnabled(audioAvailable);
@@ -99,10 +118,11 @@ void DlgVideoPreview::validateAudioOutput(const QStringList &activeOutputs)
     if (!ui->toolButtonMute->isEnabled())
         return;
     Settings settings;
-    const auto output = m_mediaBackend.activeAudioOutputDevice();
-    if (output == settings.previewAudioOutputDevice() &&
-        MediaBackend::getPreviewOutputDevices(activeOutputs).contains(output))
-        return;
+    if (const auto output = previewOutput(settings, activeOutputs)) {
+        const auto activeId = m_mediaBackend.activeAudioOutputDeviceId();
+        if (activeId == output->id && (!activeId.isEmpty() || m_mediaBackend.activeAudioOutputDevice() == output->name))
+            return;
+    }
     ui->toolButtonMute->setEnabled(false);
     ui->sliderVolume->setEnabled(false);
     m_mediaBackend.setMuted(true);

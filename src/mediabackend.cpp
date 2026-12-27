@@ -1,5 +1,6 @@
 #include "mediapreparation.h"
 #include "mediabackend.h"
+#include "audiooutputguard.h"
 #include "audionormalization.h"
 #include <QSqlDatabase>
 #include "mzarchive.h"
@@ -15,6 +16,19 @@
 #include <cmath>
 #include <utility>
 #include <QtConcurrent/QtConcurrentRun>
+
+// A failed state change can come from the file, decoder or output. Preserve
+// the original error before the worker takes the pipeline to NULL and flushes
+// the bus, so only a device failure gets an output recovery prompt.
+static std::shared_ptr<GstMessage> takePlaybackError(GstElement *pipeline)
+{
+    auto *bus = gst_element_get_bus(pipeline);
+    if (!bus)
+        return {};
+    auto *error = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR);
+    gst_object_unref(bus);
+    return {error, [](GstMessage *message) { if (message) gst_message_unref(message); }};
+}
 
 // MediaBackend constructor & methods
 MediaBackend::MediaBackend(QObject *parent, QString objectName, MediaType type)
@@ -79,7 +93,12 @@ MediaBackend::MediaBackend(QObject *parent, QString objectName, MediaType type)
         }
         if (!cancelled) {
             if (result.audio == GST_STATE_CHANGE_FAILURE || result.cdg == GST_STATE_CHANGE_FAILURE) {
-                failPlayback(tr("Unable to change synchronized CDG playback state"));
+                if (result.error)
+                    handleBusMessage(result.error.get());
+                else if (m_recovery || (result.audio == GST_STATE_CHANGE_FAILURE && m_outputGuard))
+                    holdForAudioOutput(tr("Could not open the selected audio output."));
+                else
+                    failPlayback(tr("Unable to change synchronized CDG playback state"));
             } else if (result.target == GST_STATE_PLAYING) {
                 m_cdgStartPending = false;
                 m_logger->info("{} Coordinated CDG start: preroll={}ms, runningTime={}ms, shared base time",
@@ -148,11 +167,11 @@ MediaBackend::MediaBackend(QObject *parent, QString objectName, MediaType type)
 
     // Apply saved settings on startup
     if (m_type == Karaoke) {
-        setAudioOutputDevice(m_settings.audioOutputDevice());
+        setAudioOutputDevice({m_settings.audioOutputDeviceId(), m_settings.audioOutputDevice()});
     } else if (m_type == BackgroundMusic) {
-        setAudioOutputDevice(m_settings.effectiveAudioOutputDeviceBm());
-    } else if (m_type != VideoPreview) {
-        setAudioOutputDevice("Default");
+        setAudioOutputDevice({m_settings.effectiveAudioOutputDeviceBmId(), m_settings.effectiveAudioOutputDeviceBm()});
+    } else if (m_type == SFX) {
+        setAudioOutputDevice({m_settings.audioOutputDeviceSfxId(), m_settings.audioOutputDeviceSfx()}, false);
     }
 
     connect(&m_eventTimer, &QTimer::timeout, this, &MediaBackend::eventTimer_timeout);
@@ -186,12 +205,14 @@ MediaBackend::~MediaBackend() {
 }
 
 void MediaBackend::setupPipeline() {
+    m_audioBinReady = false;
     m_pipeline = gst_element_factory_make("playbin", nullptr);
     if (!m_pipeline) {
         m_logger->error("{} Failed to create playbin", m_loggingPrefix);
         return;
     }
 
+    okj::watchAudioOutputReopens(m_pipeline);
     // Use one clock for the audio and CDG pipelines.
     if (!m_sharedClock)
         m_sharedClock = gst_system_clock_obtain();
@@ -203,7 +224,7 @@ void MediaBackend::setupPipeline() {
 
     if (m_type == VideoPreview) {
         m_activeOutputDevice.clear();
-        m_requestedOutputDevice.clear();
+        m_requestedOutput = {};
         m_muted = true;
         // Even a silent CD+G preview needs a clocked audio stream.
         auto *sink = gst_element_factory_make("fakesink", nullptr);
@@ -211,6 +232,8 @@ void MediaBackend::setupPipeline() {
             gst_object_ref_sink(sink);
             g_object_set(sink, "sync", TRUE, nullptr);
             g_object_set(m_pipeline, "audio-sink", sink, nullptr);
+            m_audioSink = sink;
+            m_audioBinReady = true;
             gst_object_unref(sink);
         }
         g_object_set(m_pipeline, "mute", TRUE, nullptr);
@@ -232,7 +255,8 @@ void MediaBackend::setupPipeline() {
     // outputs may require a different format/rate (e.g. Windows shared audio).
     auto *outputConvert = gst_element_factory_make("audioconvert", "output_convert");
     auto *outputResample = gst_element_factory_make("audioresample", "output_resample");
-    m_audioSink = gst_element_factory_make("autoaudiosink", "audio_sink");
+    // Keep playbin isolated from the system output until a route is approved.
+    m_audioSink = gst_element_factory_make("fakesink", "audio_sink");
 
     if (m_audioBin && m_pitch && m_scaleTempo && m_eq && m_panorama &&
         m_volumeElement && outputConvert && outputResample && m_audioSink) {
@@ -296,9 +320,8 @@ void MediaBackend::setupPipeline() {
         }
 
         GstPad *pad = gst_element_get_static_pad(m_pitch, "sink");
-        gst_element_add_pad(m_audioBin, gst_ghost_pad_new("sink", pad));
+        m_audioBinReady = gst_element_add_pad(m_audioBin, gst_ghost_pad_new("sink", pad));
         gst_object_unref(pad);
-        
         g_object_set(G_OBJECT(m_pipeline), "audio-sink", m_audioBin, nullptr);
     } else {
         m_logger->error("{} Failed to create audio elements", m_loggingPrefix);
@@ -471,10 +494,17 @@ void MediaBackend::handleBusMessage(GstMessage *msg) {
                 readKaraokeLevel(gst_message_get_structure(msg));
             break;
         case GST_MESSAGE_EOS:
+            if (m_recovery) {
+                holdForAudioOutput(tr("Playback ended while restoring the position. Retry or stop playback."));
+                break;
+            }
             m_logger->info("{} End of stream", m_loggingPrefix);
             finishCrossfade();
             m_state = EndOfMediaState;
             emit stateChanged(m_state);
+            break;
+        case GST_MESSAGE_WARNING:
+            logAudioWarning(msg, false);
             break;
         case GST_MESSAGE_ERROR: {
             GError *err = nullptr;
@@ -485,11 +515,29 @@ void MediaBackend::handleBusMessage(GstMessage *msg) {
             const auto message = QString::fromUtf8(err->message);
             g_clear_error(&err);
             g_free(debug_info);
-            failPlayback(message);
+            if (m_recovery || (m_audioSink && (GST_MESSAGE_SRC(msg) == GST_OBJECT(m_audioSink) ||
+                gst_object_has_as_ancestor(GST_MESSAGE_SRC(msg), GST_OBJECT(m_audioSink)))))
+                holdForAudioOutput(message);
+            else
+                failPlayback(message);
             break;
         }
         case GST_MESSAGE_STATE_CHANGED: {
-            if (GST_MESSAGE_SRC(msg) == GST_OBJECT(m_pipeline)) {
+            if (GST_MESSAGE_SRC(msg) == GST_OBJECT(m_audioSink)) {
+                GstState oldState, newState;
+                gst_message_parse_state_changed(msg, &oldState, &newState, nullptr);
+                m_logger->info("{} Output '{}' {} -> {} uid='{}'", m_loggingPrefix,
+                               m_activeOutputDevice.toStdString(), gst_element_state_get_name(oldState),
+                               gst_element_state_get_name(newState), okj::audioSinkDeviceId(m_audioSink).toStdString());
+                // A normal stop flushes the pipeline bus. A child-only reset
+                // can lose the playback segment even if the UID was restored.
+                if (newState == GST_STATE_NULL && m_outputGuard &&
+                    (m_playRequested || m_state == PausedState || m_state == PlayingState)) {
+                    holdForAudioOutput(tr("The audio output closed during playback. Retry to resume in sync."));
+                    break;
+                }
+            }
+            if (GST_MESSAGE_SRC(msg) == GST_OBJECT(m_pipeline) && !m_recovery) {
                 GstState old_state, new_state, pending_state;
                 gst_message_parse_state_changed(msg, &old_state, &new_state, &pending_state);
                 if (new_state == GST_STATE_PLAYING) m_state = PlayingState;
@@ -602,138 +650,6 @@ void MediaBackend::checkKaraokeSilence(qint64 positionMs)
         m_silenceDetectedEmitted = true;
         emit silenceDetected();
     }
-}
-
-void MediaBackend::setAudioOutputDevice(const AudioOutputDevice &device) {
-    setAudioOutputDevice(device.name);
-}
-
-void MediaBackend::setAudioOutputDevice(const QString &deviceName, bool applyImmediately) {
-    m_requestedOutputDevice = deviceName.isEmpty() && m_type != VideoPreview
-        ? QStringLiteral("Default") : deviceName;
-    if (applyImmediately)
-        applyAudioOutputDevice();
-}
-
-bool MediaBackend::hasPreviewAudioOutput() const {
-    return m_type == VideoPreview && !m_activeOutputDevice.isEmpty() && m_activeOutputDevice != "Default";
-}
-
-namespace {
-QByteArray audioSinkDeviceId(GstElement *sink)
-{
-    if (!sink)
-        return {};
-    const auto *property = g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "unique-id");
-    if (!property || G_PARAM_SPEC_VALUE_TYPE(property) != G_TYPE_STRING ||
-        !(property->flags & G_PARAM_READABLE) || !(property->flags & G_PARAM_WRITABLE))
-        return {};
-    gchar *id = nullptr;
-    g_object_get(sink, "unique-id", &id, nullptr);
-    const QByteArray result(id);
-    g_free(id);
-    return result;
-}
-}
-
-void MediaBackend::applyAudioOutputDevice() {
-    const bool preview = m_type == VideoPreview;
-    if (!m_pipeline || (!preview && !m_audioSink) || m_cdgStateBusy)
-        return;
-
-    // Never unlink a running sink. A selection made during playback is applied
-    // before the next start from NULL, keeping CDG synchronization intact.
-    GstState current, pending;
-    gst_element_get_state(m_pipeline, &current, &pending, 0);
-    if (current != GST_STATE_NULL || pending > GST_STATE_NULL)
-        return;
-
-    if (m_requestedOutputDevice == m_activeOutputDevice) {
-        // CoreAudio's sink clears its device ID on READY -> NULL. The sink
-        // object is still attached, but must be told which device to reopen.
-        if (!m_outputDeviceId.isEmpty()) {
-            auto *sink = m_audioSink;
-            if (preview)
-                g_object_get(m_pipeline, "audio-sink", &sink, nullptr);
-            if (sink && audioSinkDeviceId(sink).isEmpty())
-                g_object_set(sink, "unique-id", m_outputDeviceId.constData(), nullptr);
-            if (preview && sink)
-                gst_object_unref(sink);
-        }
-        return;
-    }
-
-    GstElement *replacement = nullptr;
-    QString selected = m_requestedOutputDevice;
-    if (!selected.isEmpty() && selected != "Default") {
-        auto *monitor = gst_device_monitor_new();
-        const auto filter = gst_device_monitor_add_filter(monitor, "Audio/Sink", nullptr);
-        auto *devices = filter ? gst_device_monitor_get_devices(monitor) : nullptr;
-        for (auto *entry = devices; entry; entry = entry->next) {
-            auto *device = GST_DEVICE(entry->data);
-            auto *name = gst_device_get_display_name(device);
-            if (selected == QString::fromUtf8(name))
-                replacement = gst_device_create_element(device, nullptr);
-            g_free(name);
-            if (replacement)
-                break;
-        }
-        g_list_free_full(devices, gst_object_unref);
-        gst_object_unref(monitor);
-        if (!replacement && !preview) {
-            m_logger->warn("{} Audio output '{}' unavailable; using Default", m_loggingPrefix,
-                           selected.toStdString());
-            selected = "Default";
-        }
-    }
-    if (preview) {
-        // Never fall back to the system audio output for a preview.
-        if (!replacement) {
-            selected.clear();
-            if (m_activeOutputDevice.isEmpty())
-                return;
-            replacement = gst_element_factory_make("fakesink", nullptr);
-            if (!replacement)
-                return;
-            g_object_set(replacement, "sync", TRUE, nullptr);
-        }
-        m_outputDeviceId = audioSinkDeviceId(replacement);
-        gst_object_ref_sink(replacement);
-        g_object_set(m_pipeline, "audio-sink", replacement, nullptr);
-        gst_object_unref(replacement);
-        m_activeOutputDevice = selected;
-        return;
-    }
-    if (!replacement)
-        replacement = gst_element_factory_make("autoaudiosink", nullptr);
-    if (!replacement)
-        return;
-
-    auto *upstream = gst_bin_get_by_name(GST_BIN(m_audioBin), "output_resample");
-    if (!upstream) {
-        gst_object_unref(replacement);
-        return;
-    }
-    // Retain the old sink until the new link succeeds so failures can roll back.
-    gst_object_ref(m_audioSink);
-    gst_element_set_state(m_audioSink, GST_STATE_NULL);
-    gst_element_unlink(upstream, m_audioSink);
-    gst_bin_remove(GST_BIN(m_audioBin), m_audioSink);
-    gst_bin_add(GST_BIN(m_audioBin), replacement);
-    if (gst_element_link(upstream, replacement)) {
-        gst_object_unref(m_audioSink);
-        m_audioSink = replacement;
-        m_outputDeviceId = audioSinkDeviceId(replacement);
-        m_activeOutputDevice = selected;
-        m_logger->info("{} Audio output: {}", m_loggingPrefix, selected.toStdString());
-    } else {
-        gst_bin_remove(GST_BIN(m_audioBin), replacement);
-        gst_bin_add(GST_BIN(m_audioBin), m_audioSink);
-        gst_element_link(upstream, m_audioSink);
-        gst_object_unref(m_audioSink);
-        m_logger->error("{} Failed to link selected audio output", m_loggingPrefix);
-    }
-    gst_object_unref(upstream);
 }
 
 GstFlowReturn MediaBackend::onNewVideoSample(
@@ -977,6 +893,8 @@ bool MediaBackend::hasActiveVideo() {
 }
 
 qint64 MediaBackend::position() {
+    if (m_recovery)
+        return m_recovery->position;
     if (m_cdgStateBusy)
         return m_stateChangePosition;
     if (m_pipeline) {
@@ -989,6 +907,8 @@ qint64 MediaBackend::position() {
 }
 
 qint64 MediaBackend::duration() {
+    if (m_recovery)
+        return m_recovery->duration;
     if (m_cdgStateBusy)
         return m_stateChangeDuration;
     if (m_pipeline) {
@@ -1004,56 +924,11 @@ MediaBackend::State MediaBackend::state() {
     return m_state;
 }
 
-QStringList MediaBackend::getOutputDevices(QStringList *defaultOutputs) {
-    QStringList list{"Default"};
-    auto *monitor = gst_device_monitor_new();
-    const auto filter = gst_device_monitor_add_filter(monitor, "Audio/Sink", nullptr);
-    // A one-shot probe also refreshes USB/Bluetooth outputs each time Settings opens.
-    auto *devices = filter ? gst_device_monitor_get_devices(monitor) : nullptr;
-    for (auto *entry = devices; entry; entry = entry->next) {
-        auto *device = GST_DEVICE(entry->data);
-        auto *name = gst_device_get_display_name(device);
-        const auto displayName = QString::fromUtf8(name);
-        if (!displayName.isEmpty() && !list.contains(displayName))
-            list.append(displayName);
-        if (defaultOutputs && !displayName.isEmpty()) {
-            auto *properties = gst_device_get_properties(device);
-            gboolean isDefault = FALSE;
-            if (properties && gst_structure_get_boolean(properties, "is-default", &isDefault) && isDefault)
-                defaultOutputs->append(displayName);
-            if (properties)
-                gst_structure_free(properties);
-        }
-        g_free(name);
-    }
-    g_list_free_full(devices, gst_object_unref);
-    gst_object_unref(monitor);
-    return list;
-}
-
-QStringList MediaBackend::getPreviewOutputDevices(const QStringList &activeOutputs) {
-    Settings settings;
-    QStringList defaultOutputs;
-    const auto devices = getOutputDevices(&defaultOutputs);
-    auto choices = devices;
-    choices.removeOne(QStringLiteral("Default"));
-    const auto reserved = activeOutputs + QStringList{
-        settings.audioOutputDevice(), settings.effectiveAudioOutputDeviceBm()};
-    for (const auto &device : reserved) {
-        if (device == "Default" || !devices.contains(device)) {
-            // A missing assignment falls back to the system default.
-            if (defaultOutputs.isEmpty())
-                return {};
-            for (const auto &name : defaultOutputs)
-                choices.removeAll(name);
-        } else {
-            choices.removeAll(device);
-        }
-    }
-    return choices;
-}
-
 void MediaBackend::eventTimer_timeout() {
+    if (m_recovery && !m_recovery->retrying)
+        return;
+    if (!m_cdgStateBusy && !checkAudioOutputs())
+        return;
     pollOutgoingTrack();
     // Even zero-timeout queries can contend with an element's state-change lock.
     if (m_cdgStateBusy)
@@ -1090,6 +965,8 @@ void MediaBackend::eventTimer_timeout() {
 
     // Handle coordinated seek if needed.
     processCoordinatedSeek();
+    if (m_recovery || m_cdgStateBusy)
+        return;
     processCdgStartup();
     if (m_cdgStateBusy)
         return;
@@ -1158,6 +1035,8 @@ if (m_cdgPipeline &&
 
     if (m_state == PlayingState) {
         const auto pos = position();
+        if (pos > 0 && m_seekPhase == SeekPhase::Idle)
+            m_lastPositionMs = pos;
         if (m_karaokeIntroFade && m_seekPhase == SeekPhase::Idle && !m_cdgStartPending) {
             const double rate = m_rateControlledVideo ? m_appliedVideoRate : m_tempoPercent / 100.0;
             if (m_karaokeIntroFade->onsetMs - pos <= m_karaokeIntroFade->leadMs * rate) {
@@ -1190,8 +1069,15 @@ if (m_cdgPipeline &&
 void MediaBackend::play(bool startSilent) {
     if (deferControl([this, startSilent] { play(startSilent); }))
         return;
+    if (m_recovery) {
+        if (!m_recovery->retrying)
+            emit audioOutputLost(m_requestedOutput.name, m_recovery->reason);
+        return;
+    }
     m_playbackFailed = false;
-    applyAudioOutputDevice();
+    m_playRequested = true;
+    if (!ensureAudioOutput())
+        return;
     startAudioNormalization((m_state == StoppedState || m_state == EndOfMediaState) && !m_cdgStartPending);
     if (!(m_frameGeneration.load() & 1))
         ++m_frameGeneration;
@@ -1219,7 +1105,15 @@ void MediaBackend::play(bool startSilent) {
         return;
     }
     if (m_pipeline) {
-        gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
+        if (gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+            if (auto error = takePlaybackError(m_pipeline))
+                handleBusMessage(error.get());
+            else if (m_outputGuard)
+                holdForAudioOutput(tr("Could not start the selected audio output."));
+            else
+                failPlayback(tr("Could not start playback."));
+            return;
+        }
         // Schedule initial tempo adjustment without tying it to every GStreamer state transition.
         if (m_rateControlledVideo &&
             m_tempoPercent != 100 &&
@@ -1303,7 +1197,7 @@ void MediaBackend::requestCdgState(GstState target) {
          runningTime = m_cdgRunningTime] {
             QElapsedTimer timer;
             timer.start();
-            CdgStateResult result{target, revision, GST_STATE_CHANGE_SUCCESS, GST_STATE_CHANGE_SUCCESS, false, 0};
+            CdgStateResult result{target, revision, GST_STATE_CHANGE_SUCCESS, GST_STATE_CHANGE_SUCCESS, false, 0, {}};
             if (cancellation->load() == revision) {
                 if (target == GST_STATE_PLAYING) {
                     const auto base = gst_clock_get_time(clock) + 20 * GST_MSECOND - runningTime;
@@ -1317,6 +1211,10 @@ void MediaBackend::requestCdgState(GstState target) {
                     result.cdg = gst_element_set_state(cdg, target);
             }
             result.cancelled = cancellation->load() != revision;
+            if (result.audio == GST_STATE_CHANGE_FAILURE)
+                result.error = takePlaybackError(audio);
+            else if (result.cdg == GST_STATE_CHANGE_FAILURE)
+                result.error = takePlaybackError(cdg);
             if (result.cancelled || result.audio == GST_STATE_CHANGE_FAILURE || result.cdg == GST_STATE_CHANGE_FAILURE) {
                 for (auto pipeline : {audio, cdg}) {
                     gst_element_set_state(pipeline, GST_STATE_NULL);
@@ -1336,6 +1234,9 @@ void MediaBackend::requestCdgState(GstState target) {
 }
 
 void MediaBackend::pause() {
+    if (m_recovery)
+        return;
+    m_playRequested = false;
     m_crossfadePaused = true;
     if (m_outgoingPipeline) {
         gst_element_set_state(m_outgoingPipeline, GST_STATE_PAUSED);
@@ -1348,7 +1249,8 @@ void MediaBackend::pause() {
         deferControl([this] { pause(); });
         return;
     }
-    applyAudioOutputDevice();
+    if (!ensureAudioOutput())
+        return;
     if (m_cdgPipeline && m_sharedClock && !m_cdgStartPending && m_state == PlayingState) {
         const auto now = gst_clock_get_time(m_sharedClock);
         const auto base = gst_element_get_base_time(m_pipeline);
@@ -1540,6 +1442,8 @@ bool MediaBackend::isMuted() {
 
 void MediaBackend::setPosition(const qint64 &position)
 {
+    if (m_recovery)
+        return;
     if (deferControl([this, position] { setPosition(position); }))
         return;
     if (!m_pipeline || position < 0)
@@ -1551,9 +1455,10 @@ void MediaBackend::setPosition(const qint64 &position)
     if (!m_cdgPipeline) {
         if (m_rateControlledVideo) {
             m_videoTempoTimer.stop();
-            seekVideoRate(position);
+            if (seekVideoRate(position))
+                m_lastPositionMs = position;
         } else {
-            gst_element_seek_simple(
+            if (gst_element_seek_simple(
                 m_pipeline,
                 GST_FORMAT_TIME,
                 static_cast<GstSeekFlags>(
@@ -1561,7 +1466,8 @@ void MediaBackend::setPosition(const qint64 &position)
                     GST_SEEK_FLAG_ACCURATE
                 ),
                 static_cast<gint64>(position) * GST_MSECOND
-            );
+            ))
+                m_lastPositionMs = position;
             invalidateVideoFrames(false);
         }
 
@@ -1593,7 +1499,8 @@ void MediaBackend::setPosition(const qint64 &position)
     );
 
     // Pause both pipelines before issuing either seek.
-    applyAudioOutputDevice();
+    if (!ensureAudioOutput())
+        return;
     const GstStateChangeReturn audioResult =
         gst_element_set_state(m_pipeline, GST_STATE_PAUSED);
 
@@ -1612,13 +1519,14 @@ void MediaBackend::processCoordinatedSeek()
     if (m_seekPhase == SeekPhase::Idle)
         return;
 
-    if (!m_pipeline || !m_cdgPipeline) {
+    if (!m_pipeline || (!m_cdgPipeline && !m_recovery)) {
         m_seekPhase = SeekPhase::Idle;
         return;
     }
 
-    // Never wait indefinitely for an element that fails to preroll.
-    constexpr qint64 seekTimeoutMs = 5000;
+    // Rebuilding a late CD+G frame from a freshly opened stream can
+    // take several seconds. Keep the existing deadline for ordinary seeks.
+    const qint64 seekTimeoutMs = m_recovery && m_cdgPipeline ? 15000 : 5000;
 
     if (m_seekTimer.elapsed() > seekTimeoutMs) {
         m_logger->error(
@@ -1632,7 +1540,7 @@ void MediaBackend::processCoordinatedSeek()
     }
 
     GstState audioState = GST_STATE_VOID_PENDING;
-    GstState cdgState = GST_STATE_VOID_PENDING;
+    GstState cdgState = GST_STATE_PAUSED;
 
     const GstStateChangeReturn audioResult =
         gst_element_get_state(
@@ -1642,7 +1550,7 @@ void MediaBackend::processCoordinatedSeek()
             0
         );
 
-    const GstStateChangeReturn cdgResult =
+    const GstStateChangeReturn cdgResult = !m_cdgPipeline ? GST_STATE_CHANGE_SUCCESS :
         gst_element_get_state(
             m_cdgPipeline,
             &cdgState,
@@ -1680,7 +1588,11 @@ void MediaBackend::processCoordinatedSeek()
 
         m_seekPhase = SeekPhase::WaitingForSeek;
 
-        const gboolean audioSeekAccepted =
+        if (m_recovery && m_seekTargetMs == 0 && !m_rateControlledVideo && m_tempoPercent == 100) {
+            finishCoordinatedSeek(true);
+            return;
+        }
+        const gboolean audioSeekAccepted = m_rateControlledVideo ? seekVideoRate(m_seekTargetMs) :
             gst_element_seek_simple(
                 m_pipeline,
                 GST_FORMAT_TIME,
@@ -1700,8 +1612,7 @@ void MediaBackend::processCoordinatedSeek()
             std::llround(m_seekTargetMs * tempoRatio)
         );
 
-        const gboolean cdgSeekAccepted =
-            seekCdg(cdgTargetMs);
+        const gboolean cdgSeekAccepted = !m_cdgPipeline || seekCdg(cdgTargetMs);
 
         m_logger->info(
             "{} Tempo-aware seek: audio={}ms cdg={}ms tempo={}%",
@@ -1737,7 +1648,7 @@ void MediaBackend::processCoordinatedSeek()
             m_pipeline, GST_FORMAT_TIME, &audioPos
         );
 
-        const gboolean cdgOk = gst_element_query_position(
+        const gboolean cdgOk = m_cdgPipeline && gst_element_query_position(
             m_cdgPipeline, GST_FORMAT_TIME, &cdgPos
         );
 
@@ -1768,7 +1679,7 @@ void MediaBackend::finishCoordinatedSeek(bool success)
     m_seekPhase = SeekPhase::Idle;
     m_resumeAfterSeek = false;
 
-    if (!m_pipeline || !m_cdgPipeline)
+    if (!m_pipeline || (!m_cdgPipeline && !m_recovery))
         return;
 
     if (success) {
@@ -1785,8 +1696,32 @@ void MediaBackend::finishCoordinatedSeek(bool success)
     }
 
     // Flushing seeks restart the running-time segment at zero.
-    if (success)
+    if (success) {
         m_cdgRunningTime = 0;
+        m_lastPositionMs = m_seekTargetMs;
+    }
+    if (m_recovery) {
+        if (!success) {
+            holdForAudioOutput(tr("Could not restore the saved position. Retry or stop playback."));
+            return;
+        }
+        if (m_requestedOutput.id != m_outputDeviceId ||
+            (m_requestedOutput.id.isEmpty() && m_requestedOutput.name != m_activeOutputDevice)) {
+            holdForAudioOutput(tr("The selected output changed during recovery. Retry the new output."));
+            return;
+        }
+        if (!checkAudioOutputs())
+            return;
+        const bool resume = m_recovery->resume;
+        m_logger->info("{} Restored audio output '{}' uid='{}' at {}ms, resume={}",
+                       m_loggingPrefix, m_activeOutputDevice.toStdString(), m_outputDeviceId.toStdString(),
+                       m_recovery->position, resume);
+        m_recovery.reset();
+        emit audioOutputRestored();
+        if (resume)
+            play();
+        return;
+    }
     if (shouldResume) {
         prepareCdgPlayback();
     }
@@ -1856,6 +1791,7 @@ bool MediaBackend::crossfadeTo(const QString &filename, qint64 durationMs)
 
     // Keep the existing DSP and output alive. The new playbin gets the same
     // filters and routing through the normal setup/media-loading path.
+    m_outgoingGuard = std::move(m_outputGuard);
     m_outgoingPipeline = std::exchange(m_pipeline, nullptr);
     m_outgoingVolume = std::exchange(m_volumeElement, nullptr);
     m_outgoingEq = std::exchange(m_eq, nullptr);
@@ -1923,6 +1859,7 @@ void MediaBackend::finishCrossfade(bool preserveStartup)
         gst_object_unref(m_outgoingPipeline);
         m_outgoingPipeline = nullptr;
     }
+    m_outgoingGuard.reset();
     m_outgoingVolume = m_outgoingEq = nullptr;
     m_outgoingTempDir.reset();
     m_crossfadeGain = 1.0;
@@ -1943,6 +1880,8 @@ void MediaBackend::pollOutgoingTrack()
         auto *message = gst_bus_pop(bus);
         if (!message)
             break;
+        if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_WARNING || GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR)
+            logAudioWarning(message, true);
         ended |= GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS || GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR;
         gst_message_unref(message);
     }
@@ -1975,6 +1914,10 @@ void MediaBackend::rawStop() {
     QElapsedTimer stopTimer;
     stopTimer.start();
     ++*m_cdgStateRevision;
+    m_recovery.reset();
+    m_playRequested = false;
+    m_lastPositionMs = 0;
+    m_lastDuration = -1;
     m_deferredControls.clear();
     m_stateChangePosition = 0;
     m_stateChangeDuration = 0;
@@ -2043,7 +1986,8 @@ void MediaBackend::setPitchShift(const int &pitchShift) {
 
 void MediaBackend::setSuppressedForKaraoke(bool suppressed, bool crossfade)
 {
-    if (m_type != BackgroundMusic || m_suppressedForKaraoke == suppressed)
+    if (m_type != BackgroundMusic ||
+        (m_suppressedForKaraoke == suppressed && !(suppressed && !crossfade && m_fader->isFading())))
         return;
     m_suppressedForKaraoke = suppressed;
     // A handoff must not interrupt a host's Break Music Stop.

@@ -36,6 +36,7 @@
 std::ostream& operator<<(std::ostream& os, const QString& s);
 
 class QTimer;
+class QComboBox;
 
 namespace Ui {
 class DlgSettings;
@@ -54,8 +55,9 @@ private:
     MediaBackend &bmAudioBackend;
     QNetworkAccessManager *networkManager;
     bool m_pageSetupDone;
-    QStringList audioOutputDevices;
-    void updateBreakMusicOutput();
+    QList<MediaBackend::AudioOutputDevice> audioOutputDevices;
+    void refreshAudioOutputs();
+    void updateBreakMusicOutput(bool apply);
     void updatePreviewAudioOutput();
     void setupHotkeysForm();
     void setupRotationDisplayPage();
@@ -73,6 +75,12 @@ public:
     explicit DlgSettings(MediaBackend &AudioBackend, MediaBackend &BmAudioBackend, OKJSongbookAPI &songbookAPI,
                          QWidget *parent = nullptr);
     ~DlgSettings() override;
+    void focusAudioOutput(bool breakMusic);
+
+    // The Sounds panel uses the same device identity and unavailable-item rules.
+    static bool populateAudioOutputs(QComboBox *combo, const QList<MediaBackend::AudioOutputDevice> &devices,
+                                     const MediaBackend::AudioOutputDevice &saved, bool preview = false);
+    static MediaBackend::AudioOutputDevice audioOutputAt(const QComboBox *combo, int index);
 
 signals:
     void audioOutputRoutingChanged();

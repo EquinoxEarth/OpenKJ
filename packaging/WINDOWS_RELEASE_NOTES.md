@@ -1,16 +1,14 @@
-# OpenKJ 4.2.0 Windows
+# OpenKJ 4.3.0 Windows
 
-## Rotation and displays
+## Singer rotation
 
-- Set a custom ticker label and adjust the size and shadow of the Rotation Display idle logo.
-- Up Next skips the current singer during playback and respects the end-of-night cutoff.
-- The Singer and Rotation displays can share background video playback to reduce rendering work.
+- The rotation now keeps singers in place by default and marks the current position.
+- Resume or delete a paused singer directly from the Paused Singers window. Taller rows make the controls easier to use.
 
-## Library and queues
+## Playback
 
-- Rescans preserve song edits for filenames containing Unicode characters. CD+G files are matched to audio by filename stem.
-- Moving files keeps singer history linked and refreshes queued file paths after a scan. Library edits and missing-song cleanup preserve queue order.
-- OpenKJ checks that a selected song and singer are still available before adding the song to a queue.
+- Break Music returns after two seconds of quiet audio at the end of a CD+G song, even if the closing graphics continue.
+- Fixed a crash when enabling file logging for audio diagnostics.
 
 Run the MSI to install OpenKJ on Windows x64. For portable use, extract the
 entire ZIP and run `openkj.exe` from the extracted folder. The packages are

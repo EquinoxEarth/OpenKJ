@@ -32,6 +32,11 @@
         <binary>openkj</binary>
     </provides>
     <releases>
+        <release version="4.3.0" date="2026-12-28" type="stable">
+            <description>
+                <p>The rotation marks the current position and keeps singers in place by default. Hosts can resume or delete paused singers directly. Break Music returns after two seconds of quiet audio at the end of a CD+G song.</p>
+            </description>
+        </release>
         <release version="4.2.0" date="2026-12-13" type="stable">
             <description>
                 <p>Customize the Rotation Display ticker and idle logo. Up Next respects the end-of-night cutoff and skips the current singer during playback. Library rescans and file moves better preserve song edits, queue order and singer history.</p>
